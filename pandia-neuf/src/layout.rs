@@ -7,11 +7,10 @@
 //! musique garde son échelle propre, calculée depuis le
 //! carré réel dans `main.rs`, et n'utilise pas ce facteur.
 
-pub const OSC_TARGET_W: f32 = 460.0;
-pub const OSC_H: f32 = 67.0;
+pub const OSC_TARGET_W: f32 = 520.0;
+pub const OSC_H: f32 = 86.0;
 pub const OSC_MIN_W: f32 = 200.0;
-pub const OSC_RADIUS: f32 = 12.0;
-pub const TITLE_H: f32 = 40.0;
+pub const OSC_RADIUS: f32 = 8.0;
 pub const SIDEBAR_W: f32 = 360.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
@@ -93,8 +92,6 @@ pub const QUICK_COMPACT_ROW_SPACING: f32 = 10.0;
 pub const QUICK_COMPACT_ROW_PITCH: f32 =
     QUICK_COMPACT_ROW_H + QUICK_COMPACT_ROW_SPACING;
 pub const QUICK_COMPACT_ROW_FONT: f32 = 12.0;
-pub const QUICK_CARD_RADIUS: f32 = 14.0;
-pub const QUICK_COMPACT_CARD_RADIUS: f32 = 12.0;
 /// Hauteur du titre de groupe au-dessus de chaque carte
 /// des réglages rapides (texte 12/11 px semibold secondaire,
 /// aligné bas, respiration avant la carte comprise).
@@ -525,13 +522,13 @@ pub struct ChromeDensity {
 pub fn chrome_density(compact: bool) -> ChromeDensity {
     if compact {
         ChromeDensity {
-            osc_float_h: 60.0,
+            osc_float_h: 76.0,
             osc_dock_h: 38.0,
-            osc_row_y: 10.0,
-            osc_row_h: 24.0,
+            osc_row_y: 6.0,
+            osc_row_h: 36.0,
             osc_dock_row_y: 4.0,
-            osc_seek_h: 13.0,
-            osc_pad_bottom: 5.0,
+            osc_seek_h: 24.0,
+            osc_pad_bottom: 6.0,
             osc_dock_seek_y: 11.0,
             menu_bar_h: 32.0,
             menu_bar_font: 13.0,
@@ -548,10 +545,10 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
         ChromeDensity {
             osc_float_h: OSC_H,
             osc_dock_h: 44.0,
-            osc_row_y: 14.0,
-            osc_row_h: 24.0,
+            osc_row_y: 8.0,
+            osc_row_h: 40.0,
             osc_dock_row_y: 7.0,
-            osc_seek_h: 13.0,
+            osc_seek_h: 28.0,
             osc_pad_bottom: 8.0,
             osc_dock_seek_y: 14.0,
             menu_bar_h: 36.0,
@@ -664,7 +661,7 @@ impl ChromeDensity {
     /// basse musique : 11 normal, 9 compact, jamais
     /// négative.
     pub fn music_bottom_pad(&self) -> f32 {
-        (self.music_bottom_h - self.music_seek_y - self.osc_seek_h).max(0.0)
+        (self.music_bottom_h - self.music_seek_y - 13.0).max(0.0)
     }
 }
 
@@ -1361,7 +1358,7 @@ pub fn osc_physical(window_logical_w: f32, scale: f32) -> (f32, f32) {
 /// Zones OSC relevées cahier : volume 108 + centre 120 +
 /// outils 96 + paddings 24 = 348 <= cible 460 (le reste =
 /// respirations flexibles). Vérifié par test.
-pub const OSC_ZONES_SUM: f32 = 108.0 + 120.0 + 96.0 + 24.0;
+pub const OSC_ZONES_SUM: f32 = 118.0 + 116.0 + 128.0 + 28.0;
 
 /// Marges latérales libmpv du bord-à-bord coupé (Layout
 /// IINA, cahier §5) : `(video-margin-ratio-left,
@@ -1762,7 +1759,7 @@ mod tests {
         // panneaux et les menus déjà en pixels fixes.
         assert_eq!(proportion_k(1920.0), 1.0);
         assert_eq!(osc_width(1920.0), OSC_TARGET_W);
-        assert!((osc_width(1920.0) / 1920.0 - 0.2396).abs() < 0.001);
+        assert!((osc_width(1920.0) / 1920.0 - 0.2708).abs() < 0.001);
         assert_eq!(sidebar_display_width(360.0, proportion_k(1920.0), 1920.0), 360.0);
     }
     #[test]
@@ -1777,9 +1774,9 @@ mod tests {
         // regonflée en 2560/3840, resserrée seulement par
         // la fenêtre elle-même en petite largeur.
         for (w, osc) in [
-            (320.0, 288.0), (800.0, 460.0), (1024.0, 460.0),
-            (1280.0, 460.0), (1920.0, 460.0), (2560.0, 460.0),
-            (3840.0, 460.0),
+            (320.0, 288.0), (800.0, 520.0), (1024.0, 520.0),
+            (1280.0, 520.0), (1920.0, 520.0), (2560.0, 520.0),
+            (3840.0, 520.0),
         ] {
             assert_eq!(osc_width(w), osc, "fenêtre {w}");
         }
@@ -1800,22 +1797,23 @@ mod tests {
     fn dpi_simulation_sans_double_scaling() {
         // Fenêtre logique 1920 à tout DPI : k inchangé, seule
         // la taille physique suit S.
-        for (scale, phys) in [(1.0, 460.0), (1.25, 575.0), (1.5, 690.0), (2.0, 920.0)] {
+        for (scale, phys) in [(1.0, 520.0), (1.25, 650.0), (1.5, 780.0), (2.0, 1040.0)] {
             let (logical, physical) = osc_physical(1920.0, scale);
-            assert!((logical - 460.0).abs() < 0.1, "logique {logical}");
+            assert!((logical - 520.0).abs() < 0.1, "logique {logical}");
             assert!((physical - phys).abs() < 1.5, "physique {physical} vs {phys}");
         }
         // Écran 1920 physique à 150 % : fenêtre logique 1280,
         // échelle unique, barre logique 460, physique 690
         // (jamais de facteur viewport remultiplié par le DPI).
         let (logical, physical) = osc_physical(1280.0, 1.5);
-        assert!((logical - 460.0).abs() < 0.1);
-        assert!((physical - 690.0).abs() < 0.1);
+        assert!((logical - 520.0).abs() < 0.1);
+        assert!((physical - 780.0).abs() < 0.1);
     }
     #[test]
     fn zones_osc_tiennent_dans_cible() {
         assert!(OSC_ZONES_SUM <= OSC_TARGET_W);
-        assert_eq!(OSC_ZONES_SUM, 348.0);
+        assert_eq!(OSC_ZONES_SUM, 390.0);
+        assert_eq!((OSC_TARGET_W, OSC_H, OSC_RADIUS), (520.0, 86.0, 8.0));
     }
     #[test]
     fn osc_deplacable_defaut_et_aimant_centre() {
@@ -2247,9 +2245,9 @@ mod tests {
     fn densite_chrome_compacte_coherente_et_normale_inchangee() {
         let normal = chrome_density(false);
         // Historique strictement inchangé, coupé.
-        assert_eq!(normal.osc_float_h, 67.0);
+        assert_eq!(normal.osc_float_h, 86.0);
         assert_eq!(normal.osc_dock_h, 44.0);
-        assert_eq!(normal.osc_row_y, 14.0);
+        assert_eq!(normal.osc_row_y, 8.0);
         assert_eq!(normal.osc_dock_row_y, 7.0);
         assert_eq!(normal.menu_bar_h, 36.0);
         assert_eq!(normal.menu_row_h, 28.0);
@@ -2263,7 +2261,7 @@ mod tests {
         assert_eq!(ChromeDensity::menu_panel_w(560.0), 320.0);
         assert_eq!(ChromeDensity::menu_panel_w(1920.0), 320.0);
         assert_eq!(ChromeDensity::menu_panel_w(f32::NAN), 320.0);
-        assert_eq!(normal.osc_seek_y(), 46.0);
+        assert_eq!(normal.osc_seek_y(), 50.0);
         assert_eq!(normal.music_bottom_h, 96.0);
         assert_eq!(normal.music_seek_y, 72.0);
         assert_eq!(normal.music_bottom_pad(), 11.0);
@@ -2274,18 +2272,18 @@ mod tests {
         // dockée −6 ; rangée progression 13 aux deux
         // densités (temps 11 relevé, cible tactile élargie
         // par la TouchArea, pas par la rangée).
-        assert_eq!(compact.osc_float_h, 60.0);
+        assert_eq!(compact.osc_float_h, 76.0);
         assert_eq!(compact.osc_dock_h, 38.0);
-        assert_eq!(normal.osc_row_y - compact.osc_row_y, 4.0);
-        assert_eq!(normal.osc_pad_bottom - compact.osc_pad_bottom, 3.0);
-        assert_eq!(compact.osc_seek_h, normal.osc_seek_h);
+        assert_eq!(normal.osc_row_y - compact.osc_row_y, 2.0);
+        assert_eq!(normal.osc_pad_bottom - compact.osc_pad_bottom, 2.0);
+        assert_eq!(compact.osc_seek_h, 24.0);
         assert!(compact.menu_bar_h < normal.menu_bar_h);
         assert!(compact.menu_bar_font < normal.menu_bar_font);
         assert!(compact.menu_row_h < normal.menu_row_h);
         assert!(compact.menu_row_font < normal.menu_row_font);
         assert_eq!(compact.osc_top_y(), 32.0);
         assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
-        assert_eq!(compact.osc_seek_y(), 42.0);
+        assert_eq!(compact.osc_seek_y(), 46.0);
         // Zone basse musique permanente 96 → 88 en
         // compact, progression 72 → 66, marge basse
         // 11 → 9, pilule défaut texte 20
@@ -2309,8 +2307,8 @@ mod tests {
             assert!(d.osc_dock_row_y + 30.0 <= d.osc_dock_h);
             assert_eq!(d.osc_seek_y() + d.osc_seek_h + d.osc_pad_bottom,
                 d.osc_float_h);
-            assert_eq!(d.osc_row_y + d.osc_row_h + 8.0, d.osc_seek_y(),
-                "écart inter-rangées relevé de 8");
+            assert!(d.osc_row_y + d.osc_row_h <= d.osc_seek_y(),
+                "rangées OSC sans recouvrement");
             assert!(d.osc_dock_seek_y + 16.0 <= d.osc_dock_h);
             assert_eq!(d.menu_panel_h(0, 3), 12.0);
         }
@@ -2390,14 +2388,14 @@ mod tests {
         // qui dépendaient de 67/44/68/28 en dur passent par
         // elles, aux mêmes nombres que le modèle pur.
         for requis in [
-            "property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;",
+            "property <length> osc-float-h: (root.compact-interface ? 76px : 86px) * root.k;",
             "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
             "property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;",
             "property <length> osc-top-y: root.menu-bar-h;",
             "property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;",
             "height: root.music-mode ? root.music-bottom-h : root.osc-docked-video ? root.osc-dock-h : root.osc-float-h;",
-            "property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;",
-            "property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 18px : 21px) * root.k;",
+            "property <length> osc-row-y: (root.compact-interface ? 6px : 8px) * root.k;",
+            "property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 30px : 36px) * root.k;",
             "property <length> osd-pill-h: (max(root.compact-interface ? 36px : 40px, root.osd-text-size * 1.2px + (root.compact-interface ? 12px : 16px)) + (root.osd-bar-shown ? (root.compact-interface ? 11px : 14px) : 0px)) * root.k;",
             "height: max(root.osd-pill-h,",
             "root.osc-position == 2 ? root.osc-top-y",
@@ -2434,7 +2432,7 @@ mod tests {
         // (Le −44 de la pilule volume musique et la largeur
         // 44 du libellé vitesse sont d'autres géométries,
         // hors densité OSC.)
-        for interdit in ["67px * root.k", "68px * root.k",
+        for interdit in ["460px * root.k", "68px * root.k",
             "osc-docked ? 44px", "height - 44px",
             "72px * root.k - self.height",
             "max(44px, root.osd-text-size"] {
@@ -2500,7 +2498,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
-            "property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : 24px) * root.k;",
+            "property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : root.compact-interface ? 36px : 40px) * root.k;",
             "drop-shadow-blur: root.music-mode || root.osc-docked ? 0px : 24px * root.k;",
             "out property <color> shadow: high-contrast ? transparent",
             "background: Palette.veil-55;",
@@ -2524,8 +2522,8 @@ mod tests {
         assert!(main.contains("app.set_volume_max(max_volume(prefs) as f32);"));
         // Piste flottante 344 à largeur cible 460.
         assert_eq!(crate::seek_preview::OSC_WIDTH_PT
-            - crate::seek_preview::TRACK_INSET_PT, 344.0);
-        assert_eq!(crate::seek_preview::TRACK_OFFSET_PT, 58.0);
+            - crate::seek_preview::TRACK_INSET_PT, 380.0);
+        assert_eq!(crate::seek_preview::TRACK_OFFSET_PT, 70.0);
     }
 
     #[test]
@@ -3050,7 +3048,7 @@ mod tests {
             "root.osc-tip-kind == \"fullscreen\" ? (root.fullscreen",
             "else { osc-hide-timer.running = true; root.osc-tip-hide(); }",
             "osc-tip-label := Text {",
-            "font-size: 12px * root.k;",
+            "font-size: 14px * root.k;",
             "root.osc-position == 2 && !root.music-mode",
         ] {
             assert!(ui.contains(requis), "garde infobulle OSC absente : {requis}");
@@ -3182,14 +3180,14 @@ mod tests {
             "property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked-video || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);",
             // Piste, durée et volume dockés recollés sans
             // trou quand des outils sont masqués.
-            "width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;",
-            "x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;",
-            "x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
+            "width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - (root.music-mode ? 116px : 140px) * root.k;",
+            "x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - (root.music-mode ? 54px : 60px) * root.k;",
+            "x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 14px * root.k;",
             // Rangée collée à droite, marge 12, largeur
             // 24 × nombre ; aucun outil = rangée absente.
             "visible: root.osc-tools-shown;",
-            "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
-            "width: 24px * root.osc-tool-count * root.k;",
+            "x: parent.width - ((root.osc-docked-video ? 12px : 14px) + (root.osc-docked-video ? 24px : 34px) * root.osc-tool-count - (root.osc-docked-video ? 0px : 2px)) * root.k;",
+            "width: ((root.osc-docked-video ? 24px : 34px) * root.osc-tool-count - (root.osc-docked-video ? 0px : 2px)) * root.k;",
             // Outil masqué = élément conditionnel absent
             // de l'arbre (Narrator compris), aucune place
             // prise dans la rangée, aucune zone fantôme.

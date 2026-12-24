@@ -121,9 +121,6 @@ pub fn glass_specular_alpha(hover: bool, pressed: bool) -> f32 {
 
 pub const TEXT_SECONDARY: u32 = 0xaeaeb2;
 
-/// Échelle typographique IINA relevée : 20/14/13/12/11/9.
-pub const FONT_SCALE: [f32; 6] = [20.0, 14.0, 13.0, 12.0, 11.0, 9.0];
-
 /// Élément animé de l'interface. Les durées sont celles
 /// relevées dans le cahier IINA
 /// (`couleurs-proportions-animations.md`, code develop
@@ -864,7 +861,7 @@ mod tests {
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.
-            "property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));",
+            "property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(520px * root.k, root.video-zone-w - 32px));",
             "property <bool> osc-volume-shown: root.music-mode ? root.music-volume-open : (!root.osc-docked-video || root.osc-w >= 596px * root.k + root.osc-tools-cluster-w);",
             "property <bool> osc-tools-shown: root.osc-tool-count > 0 && !root.music-mode && (!root.osc-docked-video || root.osc-w >= (464px + 24px * root.osc-tool-count) * root.k);",
             "property <bool> osc-labels-shown: !root.osc-docked-video || root.osc-w >= 360px * root.k;",
@@ -878,13 +875,13 @@ mod tests {
             // positions historiques exactes.
             "x: root.music-mode ? (parent.width - 120px * root.k) / 2",
             ": root.osc-docked-video ? 12px * root.k",
-            ": (parent.width - 108px * root.k) / 2;",
-            "x: root.osc-docked-video ? 140px * root.k : 8px * root.k;",
-            "x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;",
-            "width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;",
-            "x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;",
-            "x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
-            "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
+            ": (parent.width - 116px * root.k) / 2;",
+            "x: root.osc-docked-video ? 140px * root.k : root.music-mode ? 8px * root.k : 14px * root.k;",
+            "x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 58px * root.k : 70px * root.k;",
+            "width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - (root.music-mode ? 116px : 140px) * root.k;",
+            "x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - (root.music-mode ? 54px : 60px) * root.k;",
+            "x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 14px * root.k;",
+            "x: parent.width - ((root.osc-docked-video ? 12px : 14px) + (root.osc-docked-video ? 24px : 34px) * root.osc-tool-count - (root.osc-docked-video ? 0px : 2px)) * root.k;",
             "opacity: root.osc-volume-shown ? 1 : 0;",
             "opacity: root.osc-tools-shown ? 1 : 0;",
             "opacity: root.osc-labels-shown ? 1 : 0;",
@@ -892,7 +889,7 @@ mod tests {
             // Haut docké sous titre fin 40 + menus 28 = 68 :
             // à 40 les menus recouvraient le transport.
             "y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;",
-            "border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;",
+            "border-radius: root.music-mode || root.osc-docked ? 0px : 8px * root.k;",
             "background: root.music-mode || root.osc-docked ? Palette.surface-a95",
             ": root.glass-osc ? Palette.surface-a85 : Palette.surface;",
             "opacity: root.has-media && root.osc-shown ? 1 : 0;",

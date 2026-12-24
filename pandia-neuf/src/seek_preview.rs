@@ -54,9 +54,9 @@ pub fn bubble_height_pt(thumb_h_pt: f32, chapter: bool) -> f32 {
 /// sous 700 × k, outils sous 560 × k), aucun outil =
 /// piste −376 sans trou. Étiquettes temps/durée retirées
 /// sous 360 × k (piste décalée de 140 × k, barre − 152 × k).
-pub const OSC_WIDTH_PT: f32 = 460.0;
-pub const TRACK_OFFSET_PT: f32 = 58.0;
-pub const TRACK_INSET_PT: f32 = 116.0;
+pub const OSC_WIDTH_PT: f32 = 520.0;
+pub const TRACK_OFFSET_PT: f32 = 70.0;
+pub const TRACK_INSET_PT: f32 = 140.0;
 /// Piste de la zone basse musique permanente : temps
 /// Caption 12, réserve 46 + marges/écarts, décalage
 /// 58 × k, retrait total 116 × k (mêmes formules que

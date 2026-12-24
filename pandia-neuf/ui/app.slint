@@ -5019,7 +5019,7 @@ export component App inherits Window {
     // glyphes inchangés. Toutes les positions qui dépendaient
     // de 67/44/68/28 en dur lisent ces propriétés, jamais
     // une constante recopiée. Normal = historique inchangé.
-    property <length> osc-float-h: (root.compact-interface ? 60px : 67px) * root.k;
+    property <length> osc-float-h: (root.compact-interface ? 76px : 86px) * root.k;
     property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;
     property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;
     // Ligne unique fusionnée (window_chrome.rs, mêmes
@@ -5102,12 +5102,12 @@ export component App inherits Window {
     // révélé, elle redescend sous lui, onglets visibles.
     property <length> sidebar-top-y: root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible
         ? 0px : root.menu-bar-h;
-    property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
+    property <length> osc-row-y: (root.compact-interface ? 6px : 8px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
     // dockée 30 et musique 28 inchangées.
-    property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : 24px) * root.k;
+    property <length> osc-row-h: (root.music-mode ? 28px : root.osc-docked-video ? 30px : root.compact-interface ? 36px : 40px) * root.k;
     property <length> osc-dock-row-y: (root.compact-interface ? 4px : 7px) * root.k;
-    property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 18px : 21px) * root.k;
+    property <length> osc-seek-y: root.osc-float-h - (root.compact-interface ? 30px : 36px) * root.k;
     property <length> osc-dock-seek-y: (root.compact-interface ? 11px : 14px) * root.k;
     // Zone basse musique + pilule OSD (même modèle pur) :
     // compact −8 sur la zone (96 → 88, pochette révélée
@@ -5592,7 +5592,7 @@ export component App inherits Window {
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
-    property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(460px * root.k, root.video-zone-w - 32px));
+    property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(520px * root.k, root.video-zone-w - 32px));
     // Position flottante bornée, source unique pour la
     // barre, la bulle seek, le bloc titre audio et
     // l'overlay masquée : barre entière dans la zone vidéo
@@ -7257,7 +7257,7 @@ export component App inherits Window {
         height: root.music-mode ? root.music-bottom-h : root.osc-docked-video ? root.osc-dock-h : root.osc-float-h;
         x: root.music-mode ? 0px : root.osc-docked-video ? root.video-zone-x : root.osc-float-x;
         y: root.music-mode ? (root.music-expanded ? 300px * root.k : parent.height) - self.height : root.osc-position == 2 ? root.osc-top-y : root.osc-position == 1 ? parent.height - self.height : root.osc-float-y;
-        border-radius: root.music-mode || root.osc-docked ? 0px : 12px * root.k;
+        border-radius: root.music-mode || root.osc-docked ? 0px : 8px * root.k;
         background: root.music-mode || root.osc-docked ? Palette.surface-a95
             : root.glass-osc ? Palette.surface-a85 : Palette.surface;
         border-width: 1px;
@@ -7273,7 +7273,7 @@ export component App inherits Window {
         opacity: root.has-media && root.osc-shown ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         if !root.music-mode && !root.osc-docked: GlassBevel {
-            bevel-radius: 12px * root.k;
+            bevel-radius: 8px * root.k;
             controls-dur: root.controls-dur;
             hover: root.osc-hover;
             pressed: root.osc-dragging;
@@ -7348,22 +7348,22 @@ export component App inherits Window {
             // sur 120, volume 108 contre outils 96).
             x: root.music-mode ? (parent.width - 120px * root.k) / 2
                 : root.osc-docked-video ? 12px * root.k
-                : (parent.width - 108px * root.k) / 2;
+                : (parent.width - 116px * root.k) / 2;
             y: root.music-mode ? (root.compact-interface ? 32px : 38px) * root.k : root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
-            width: 120px * root.k;
+            width: (root.music-mode || root.osc-docked-video ? 120px : 116px) * root.k;
             height: root.osc-row-h;
             opacity: root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            spacing: 24px * root.k;
+            spacing: (root.music-mode || root.osc-docked-video ? 24px : 6px) * root.k;
             Rectangle {
-                width: 24px * root.k;
+                width: (root.music-mode || root.osc-docked-video ? 24px : 32px) * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
                 background: back-touch.pressed ? Palette.veil-18 : back-touch.has-hover || root.osc-focus == 0 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 0 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 22px * root.k) / 2; y: (parent.height - 14px * root.k) / 2;
                     width: 22px * root.k; height: 14px * root.k;
                     viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
                     commands: "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
@@ -7409,7 +7409,7 @@ export component App inherits Window {
                     enabled: root.has-media && root.osc-shown && root.music-controls-shown; clicked => { root.key-action("prev"); } }
             }
             Rectangle {
-                width: 24px * root.k;
+                width: (root.music-mode || root.osc-docked-video ? 24px : 40px) * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
                 background: play-touch.pressed ? Palette.veil-18 : play-touch.has-hover || root.osc-focus == 1 ? Palette.veil-12 : transparent;
@@ -7418,7 +7418,7 @@ export component App inherits Window {
                 Path {
                     opacity: root.paused ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    x: (parent.width - 17px * root.k) / 2; y: (parent.height - 20px * root.k) / 2;
                     width: 17px * root.k; height: 20px * root.k;
                     viewbox-width: 15; viewbox-height: 18; fill: Palette.text;
                     commands: "M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9 Q 14 9 12.6 10.1 L 2.5 16.1 Q 1 17 1 15.4 Z";
@@ -7426,14 +7426,14 @@ export component App inherits Window {
                 Rectangle {
                     opacity: root.paused ? 0 : 1;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: 5px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    x: parent.width / 2 - 11px * root.k; y: (parent.height - 20px * root.k) / 2;
                     width: 6px * root.k; height: 20px * root.k;
                     border-radius: 2px * root.k; background: Palette.text;
                 }
                 Rectangle {
                     opacity: root.paused ? 0 : 1;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: 14px * root.k; y: (parent.height - 18px * root.k) / 2;
+                    x: parent.width / 2 + 2px * root.k; y: (parent.height - 20px * root.k) / 2;
                     width: 6px * root.k; height: 20px * root.k;
                     border-radius: 2px * root.k; background: Palette.text;
                 }
@@ -7480,14 +7480,14 @@ export component App inherits Window {
                     enabled: root.has-media && root.osc-shown && root.music-controls-shown; clicked => { fs.focus(); root.toggle-pause(); } }
             }
             Rectangle {
-                width: 24px * root.k;
+                width: (root.music-mode || root.osc-docked-video ? 24px : 32px) * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
                 background: fwd-touch.pressed ? Palette.veil-18 : fwd-touch.has-hover || root.osc-focus == 2 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 2 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 22px * root.k) / 2; y: (parent.height - 14px * root.k) / 2;
                     width: 22px * root.k; height: 14px * root.k;
                     viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
                     commands: "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
@@ -7695,7 +7695,7 @@ export component App inherits Window {
                 border-width: root.osc-focus == 4 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 18px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
                     width: 18px * root.k; height: 13px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
                     fill: root.playlist-open ? Palette.accent-soft-20 : transparent;
@@ -7758,7 +7758,7 @@ export component App inherits Window {
                 opacity: root.music-cover ? 1 : 0.35;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
-                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 18px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
                     width: 18px * root.k; height: 13px * root.k;
                     border-width: 1.5px; border-color: root.music-cover-hidden ? Palette.accent : Palette.text; border-radius: 3px * root.k;
                     Rectangle {
@@ -7889,7 +7889,7 @@ export component App inherits Window {
         Text {
             accessible-role: none;
             visible: root.osc-labels-shown;
-            x: root.osc-docked-video ? 140px * root.k : 8px * root.k;
+            x: root.osc-docked-video ? 140px * root.k : root.music-mode ? 8px * root.k : 14px * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
             // Caption Fluent 12 partout, musique comprise :
             // réserve temps 46 (§2), piste raccourcie d'autant.
@@ -7912,9 +7912,9 @@ export component App inherits Window {
             // sans volume ni outils, 152 sans étiquettes) ;
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
-            x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;
+            x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : root.music-mode ? 58px * root.k : 70px * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;
+            width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - (root.music-mode ? 116px : 140px) * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             Rectangle {
                 // Piste façon IINA : fine au repos, elle
@@ -8070,7 +8070,7 @@ export component App inherits Window {
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
             visible: root.osc-labels-shown;
-            x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;
+            x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - (root.music-mode ? 54px : 60px) * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
             width: 46px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
@@ -8145,9 +8145,9 @@ export component App inherits Window {
         // aucun doublon : seule la géométrie change.
         Rectangle {
             visible: root.osc-volume-shown;
-            x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;
+            x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 14px * root.k;
             y: root.music-mode ? -44px * root.k : root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
-            width: root.music-mode ? 184px * root.k : 108px * root.k;
+            width: root.music-mode ? 184px * root.k : root.osc-docked-video ? 108px * root.k : 118px * root.k;
             height: root.music-mode ? 36px * root.k : root.osc-row-h;
             border-radius: root.music-mode ? 18px * root.k : root.osc-focus == 8 ? 12px * root.k : 0px;
             background: root.music-mode
@@ -8333,21 +8333,21 @@ export component App inherits Window {
         // Narrator compris, aucune place prise.
         HorizontalLayout {
             visible: root.osc-tools-shown;
-            x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;
+            x: parent.width - ((root.osc-docked-video ? 12px : 14px) + (root.osc-docked-video ? 24px : 34px) * root.osc-tool-count - (root.osc-docked-video ? 0px : 2px)) * root.k;
             y: root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
-            width: 24px * root.osc-tool-count * root.k;
+            width: ((root.osc-docked-video ? 24px : 34px) * root.osc-tool-count - (root.osc-docked-video ? 0px : 2px)) * root.k;
             height: root.osc-row-h;
             opacity: root.osc-tools-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            spacing: 0px;
+            spacing: root.osc-docked-video ? 0px : 2px * root.k;
             if root.osc-tool-pip: Rectangle {
-                width: 24px * root.k; height: parent.height;
+                width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: pip-touch.pressed ? Palette.veil-18 : pip-touch.has-hover || root.mini-mode || root.osc-focus == 9 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 9 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
-                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 18px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
                     width: 18px * root.k; height: 13px * root.k;
                     border-width: 1.5px; border-color: root.mini-mode ? Palette.accent : Palette.text; border-radius: 3px * root.k;
                     Rectangle {
@@ -8402,13 +8402,13 @@ export component App inherits Window {
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("pip"); } }
             }
             if root.osc-tool-playlist: Rectangle {
-                width: 24px * root.k; height: parent.height;
+                width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open || root.osc-focus == 10 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 10 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 4px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
                     width: 16px * root.k; height: 14px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
                     fill: root.playlist-open ? Palette.accent-soft-20 : transparent;
@@ -8462,7 +8462,7 @@ export component App inherits Window {
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("playlist"); } }
             }
             if root.osc-tool-quick-settings: Rectangle {
-                width: 24px * root.k; height: parent.height;
+                width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2 || root.osc-focus == 11 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 11 ? 2px : 0px; border-color: Palette.text;
@@ -8480,7 +8480,7 @@ export component App inherits Window {
                 // Même emplacement 16 × k ; aucun asset
                 // Apple/IINA copié.
                 Path {
-                    x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 16px * root.k) / 2;
                     width: 16px * root.k; height: 16px * root.k;
                     viewbox-width: 16; viewbox-height: 16;
                     fill: root.settings-panel == 2 ? Palette.accent : transparent;
@@ -8535,13 +8535,13 @@ export component App inherits Window {
                     enabled: root.has-media && root.osc-shown && root.osc-tools-shown; clicked => { root.tool-clicked("quick"); } }
             }
             if root.osc-tool-fullscreen: Rectangle {
-                width: 24px * root.k; height: parent.height;
+                width: (root.osc-docked-video ? 24px : 32px) * root.k; height: parent.height;
                 border-radius: 12px * root.k;
                 background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen || root.osc-focus == 12 ? Palette.veil-12 : transparent;
                 border-width: root.osc-focus == 12 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
+                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 16px * root.k) / 2;
                     width: 16px * root.k; height: 16px * root.k;
                     viewbox-width: 16; viewbox-height: 16;
                     stroke: root.fullscreen ? Palette.accent : Palette.text; stroke-width: 1.8px;

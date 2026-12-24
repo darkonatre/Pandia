@@ -3057,7 +3057,7 @@ fn equalizer_panel_set(
 /// Applique la pose absolue d'un curseur du panneau
 /// rapide (glisser, Narrator SetValue) ou son pas
 /// Narrator converti en pose par l'appelant. Onglets :
-/// 1 Vidéo indices 3..7 ajustements -100..100, 2 Audio
+/// 1 Vidéo indices 5..9 ajustements -100..100, 2 Audio
 /// indice 0 délai -10..10 s au dixième et indices 3..12
 /// bandes d'égaliseur -12..12 dB, 3 Sous-titres indice 0
 /// taille 50..200 %, indice 1 délai au dixième et
@@ -3087,7 +3087,7 @@ fn apply_quick_slider(
         return false;
     }
     match tab {
-        1 if (3..=7).contains(&idx) => {
+        1 if (5..=9).contains(&idx) => {
             let value = value.round().clamp(
                 pandia_neuf::panels::ADJUSTMENT_MIN as f64,
                 pandia_neuf::panels::ADJUSTMENT_MAX as f64,
@@ -3095,10 +3095,10 @@ fn apply_quick_slider(
             let props = {
                 let mut q = quick.borrow_mut();
                 match idx {
-                    3 => q.set_brightness(value),
-                    4 => q.set_contrast(value),
-                    5 => q.set_saturation(value),
-                    6 => q.set_gamma(value),
+                    5 => q.set_brightness(value),
+                    6 => q.set_contrast(value),
+                    7 => q.set_saturation(value),
+                    8 => q.set_gamma(value),
                     _ => q.set_hue(value),
                 };
                 q.to_mpv_properties()
@@ -3249,11 +3249,11 @@ fn quick_slider_value(
     let q = quick.borrow();
     match tab {
         1 => match idx {
-            3 => Some((q.brightness() as f64, 10.0)),
-            4 => Some((q.contrast() as f64, 10.0)),
-            5 => Some((q.saturation() as f64, 10.0)),
-            6 => Some((q.gamma() as f64, 10.0)),
-            7 => Some((q.hue() as f64, 10.0)),
+            5 => Some((q.brightness() as f64, 10.0)),
+            6 => Some((q.contrast() as f64, 10.0)),
+            7 => Some((q.saturation() as f64, 10.0)),
+            8 => Some((q.gamma() as f64, 10.0)),
+            9 => Some((q.hue() as f64, 10.0)),
             _ => None,
         },
         2 if idx == 0 => Some((
@@ -12179,7 +12179,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         app.get_sidebar_playlist_w() as i32)
                                 }, 4),
                         ],
-                        1 => vec![
+                        1 => {
+                            // Pivots façon Nami (section
+                            // Flip/zoom entre format et
+                            // rotation) : état lu dans la
+                            // propriété vf de libmpv, jamais
+                            // un second état côté Pandia.
+                            let (flip_h, flip_v) = player.borrow()
+                                .as_ref()
+                                .and_then(|m| m.get_string("vf"))
+                                .map(|vf| pandia_neuf::panels::flip_state(&vf))
+                                .unwrap_or((false, false));
+                            vec![
                             panel_value(
                                 if lang_en {
                                     format!("Aspect ratio: {aspect_value}")
@@ -12188,6 +12199,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 },
                                 if lang_en { "Aspect ratio" } else { "Format d'image" },
                                 aspect_value.to_string(), 3),
+                            panel_toggle(
+                                if lang_en { "Flip horizontally" } else { "Pivot horizontal" },
+                                if lang_en {
+                                    "Mirrors the image left to right"
+                                } else {
+                                    "Retourne l'image de gauche à droite"
+                                },
+                                flip_h, lang_en),
+                            panel_toggle(
+                                if lang_en { "Flip vertically" } else { "Pivot vertical" },
+                                if lang_en {
+                                    "Mirrors the image top to bottom"
+                                } else {
+                                    "Retourne l'image de haut en bas"
+                                },
+                                flip_v, lang_en),
                             panel_value(
                                 if lang_en {
                                     format!("Rotation: {}°", q.rotation.degrees())
@@ -12210,7 +12237,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 format!("{}×", q.speed()), 4),
                             // Ajustements d'image en curseurs
                             // glissants façon IINA (indices
-                            // 3..7, -100..100, pas Narrator 10,
+                            // 5..9, -100..100, pas Narrator 10,
                             // glisser au point près).
                             panel_stepper(if lang_en { "Brightness" } else { "Luminosité" }.into(),
                                 if lang_en { "Brightness" } else { "Luminosité" }.into(),
@@ -12256,7 +12283,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 if lang_en { "Reset image" } else { "Réinitialiser l'image" }.into(),
                                 if lang_en { "Reset image" } else { "Réinitialiser l'image" }.into(),
                                 String::new(), String::new()),
-                        ],
+                            ]
+                        }
                         2 => {
                             // Égaliseur vertical dédié façon
                             // IINA (equalizer.rs) : préréglage
@@ -16074,13 +16102,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             app.set_notice(quick_sidebar_notice(
                                 false, v, app.get_lang_en()).into()); }
                             _ => {} } }
-                (2, 1) => { let mut q=quick.borrow_mut();
-                            match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 1=>{ q.rotation=q.rotation.cycle(); }
-                                2=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
-                                3=>{ { let v=q.brightness()+10; q.set_brightness(v); }; } 4=>{ { let v=q.contrast()+10; q.set_contrast(v); }; }
-                                5=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 6=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
-                                7=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
-                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
+                (2, 1) => {
+                            // Pivots façon Nami (indices 1
+                            // et 2, entre format et
+                            // rotation) : bascule du filtre
+                            // libmpv, état relu dans vf à la
+                            // republication, notice dite.
+                            if idx == 1 || idx == 2 {
+                                let (filter, label_fr, label_en) = if idx == 1 {
+                                    ("hflip", "Pivot horizontal", "Flip horizontally")
+                                } else {
+                                    ("vflip", "Pivot vertical", "Flip vertically")
+                                };
+                                let lang_en = app.get_lang_en();
+                                let player_ref = player.borrow();
+                                match player_ref.as_ref() {
+                                    Some(m) if m.command(&["vf", "toggle", filter]) >= 0 => {
+                                        let on = m.get_string("vf")
+                                            .map(|vf| {
+                                                let (h, v) = pandia_neuf::panels::flip_state(&vf);
+                                                if idx == 1 { h } else { v }
+                                            })
+                                            .unwrap_or(false);
+                                        app.set_notice(format!(
+                                            "{} : {}",
+                                            if lang_en { label_en } else { label_fr },
+                                            match (on, lang_en) {
+                                                (true, true) => "on",
+                                                (false, true) => "off",
+                                                (true, false) => "activé",
+                                                (false, false) => "coupé",
+                                            }).into());
+                                    }
+                                    _ => app.set_notice(video_notice(
+                                        "Pivot impossible : libmpv indisponible ou refus",
+                                        "Flip impossible: libmpv unavailable or refused",
+                                        lang_en).into()),
+                                }
+                            } else {
+                            let mut q=quick.borrow_mut();
+                            match idx { 0=>{ let all=pandia_neuf::panels::AspectRatio::ALL; let i=all.iter().position(|a| *a==q.aspect_ratio).unwrap_or(0); q.aspect_ratio=all[(i+1)%all.len()]; } 3=>{ q.rotation=q.rotation.cycle(); }
+                                4=>{ let cur=q.speed(); { let v=if cur>=2.0 {0.5} else {cur*1.25}; q.set_speed(v); } }
+                                5=>{ { let v=q.brightness()+10; q.set_brightness(v); }; } 6=>{ { let v=q.contrast()+10; q.set_contrast(v); }; }
+                                7=>{ { let v=q.saturation()+10; q.set_saturation(v); }; } 8=>{ { let v=q.gamma()+10; q.set_gamma(v); }; }
+                                9=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
+                            let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, 2) => {
                             // Égaliseur (2 préréglage, 3 bloc
                             // vertical inerte au clic de ligne,
@@ -21141,8 +21207,22 @@ mod tests {
         }
         assert!(!prod.contains("m.command(&[\"set\", \"af\""),
                 "propriété af encore utilisée");
-        assert!(!prod.contains("m.command(&[\"vf\""),
-                "écriture vf revenue");
+        // Pivots façon Nami : seule la bascule vf toggle
+        // hflip/vflip est revenue, aucune chaîne vf
+        // enregistrée ni pose/effacement de chaîne.
+        assert_eq!(
+            prod.matches("m.command(&[\"vf\", \"toggle\", filter])")
+                .count(),
+            1,
+            "bascule pivot unique");
+        for absent in [
+            "m.command(&[\"vf\", \"set\"",
+            "m.command(&[\"vf\", \"clr\"",
+            "m.command(&[\"vf\", \"add\"",
+        ] {
+            assert!(!prod.contains(absent),
+                    "chaîne vf revenue : {absent}");
+        }
         // Modale d'édition texte (Réglages, aller à) :
         // garde clics/Échap du 18 déc. : FocusScope ancêtre
         // capturant Échap/Tab,
@@ -22023,9 +22103,33 @@ mod tests {
     }
 
     #[test]
+    fn pivots_reglages_rapides_nami() {
+        // Garde source : pivots horizontal/vertical façon
+        // Nami entre format et rotation, état lu dans vf,
+        // bascule unique, curseurs décalés 5..9.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "pandia_neuf::panels::flip_state(&vf)",
+            "\"Flip horizontally\" } else { \"Pivot horizontal\" }",
+            "\"Flip vertically\" } else { \"Pivot vertical\" }",
+            "m.command(&[\"vf\", \"toggle\", filter])",
+            "1 if (5..=9).contains(&idx)",
+        ] {
+            assert!(prod.contains(requis),
+                    "pivot absent : {requis}");
+        }
+        let format = prod.find("Pivot horizontal").unwrap();
+        let rotation = prod.find("format!(\"Rotation :").unwrap();
+        assert!(format < rotation,
+                "pivots avant rotation façon Nami");
+    }
+
+    #[test]
     fn curseurs_panneau_rapide_cables() {
         // Garde source : les familles de curseurs
-        // (vidéo 3..7, délai audio 0, égaliseur vertical
+        // (vidéo 5..9, délai audio 0, égaliseur vertical
         // bloc ligne 3 et rappels de bande 3..12,
         // taille/délai/positions sous-titres 0/1/2/4)
         // passent par la même pose bornée, le glisser ne

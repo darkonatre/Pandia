@@ -1805,7 +1805,10 @@ impl QuickTab {
     /// Identifiants des champs affichés dans l'onglet, dans l'ordre.
     pub fn field_ids(self) -> &'static [&'static str] {
         match self {
-            QuickTab::Layout => &["aspect_ratio", "rotation"],
+            QuickTab::Layout => &[
+                "aspect_ratio", "flip_horizontal",
+                "flip_vertical", "rotation",
+            ],
             QuickTab::Video => &[
                 "speed",
                 "brightness",
@@ -1923,6 +1926,26 @@ impl Rotation {
             _ => None,
         }
     }
+}
+
+/// État des pivots façon Nami, lu dans la propriété
+/// libmpv `vf` (liste de filtres séparés par des
+/// virgules, paramètres après `=` ou `:`) : jamais un
+/// second état côté Pandia qui pourrait mentir si le
+/// filtre vient d'ailleurs. Rend (horizontal, vertical).
+pub fn flip_state(vf: &str) -> (bool, bool) {
+    let has = |name: &str| {
+        vf.split(',').any(|filter| {
+            let filter = filter.trim();
+            let base = filter
+                .split(['=', ':', '['])
+                .next()
+                .unwrap_or("")
+                .trim();
+            base == name
+        })
+    };
+    (has("hflip"), has("vflip"))
 }
 
 /// Bornes des réglages rapides (celles des propriétés mpv correspondantes).
@@ -5222,7 +5245,9 @@ mod tests {
     fn onglets_reglages_rapides() {
         let labels: Vec<&str> = QuickTab::ALL.iter().map(|t| t.label()).collect();
         assert_eq!(labels, ["Mise en page", "Vidéo", "Audio", "Sous-titres"]);
-        assert_eq!(QuickTab::Layout.field_ids(), ["aspect_ratio", "rotation"]);
+        assert_eq!(QuickTab::Layout.field_ids(),
+            ["aspect_ratio", "flip_horizontal",
+             "flip_vertical", "rotation"]);
         assert!(QuickTab::Video.field_ids().contains(&"brightness"));
         assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay", "equalizer"]);
         assert_eq!(QuickTab::Subtitles.field_ids(), ["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"]);
@@ -5485,6 +5510,16 @@ mod tests {
         assert_eq!(Rotation::from_degrees(45), None);
         assert_eq!(AspectRatio::Ratio2_35_1.mpv_value(), "2.35:1");
         assert_eq!(AspectRatio::Ratio2_35_1.label(), "2,35:1");
+    }
+
+    #[test]
+    fn pivots_lus_dans_vf() {
+        assert_eq!(flip_state(""), (false, false));
+        assert_eq!(flip_state("hflip"), (true, false));
+        assert_eq!(flip_state("vflip,hflip"), (true, true));
+        assert_eq!(flip_state("crop=100:100, vflip"), (false, true));
+        // Un filtre au nom voisin ne compte pas.
+        assert_eq!(flip_state("hflip2,my-vflip"), (false, false));
     }
 
     // -- Réglages : 11 pages -----------------------------------------------------

@@ -152,6 +152,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("lecture.image_suivante", None),
     ("lecture.panneau_playlist", Some("Maj+Ctrl+P")),
     ("lecture.pause", Some("Espace")),
+    ("pandia.mises_a_jour", None),
     ("pandia.preferences", Some("Ctrl+,")),
     ("pandia.raccourcis", Some("Maj+Ctrl+K")),
     ("panneau.reglages_rapides", Some("Maj+Ctrl+S")),

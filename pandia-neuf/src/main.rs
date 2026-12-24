@@ -2180,6 +2180,36 @@ fn installed_current_version(
     Some((exe, current))
 }
 
+/// Vérification manuelle des mises à jour, entrée de
+/// menu façon Nami : canal réseau signé s'il est
+/// configuré (chaque verdict dit, jamais borné par
+/// l'intervalle de démarrage), sinon dossier de paquets
+/// local choisi ou surveillé. Le réglage de vérification
+/// automatique ne bloque pas le geste manuel explicite.
+/// Aucun téléchargement ni installation sans les
+/// confirmations existantes.
+fn check_updates_manually(
+    app: &App,
+    prefs: &std::rc::Rc<std::cell::RefCell<Preferences>>,
+) {
+    let (manifest_url, channel, public_key, ignored, folder) = {
+        let pr = prefs.borrow();
+        (
+            pref_text(&pr, "general.update_manifest_url"),
+            pref_choice(&pr, "general.update_channel"),
+            pref_text(&pr, "general.update_public_key"),
+            pref_text(&pr, "general.ignored_update_version"),
+            pref_text(&pr, "general.update_folder"),
+        )
+    };
+    let network = network_config(&manifest_url, channel, &public_key);
+    if network_configured(&network) {
+        check_network_update(app, network, ignored, true);
+    } else {
+        check_local_update(app, &folder);
+    }
+}
+
 /// Vérification réseau hors thread interface, une seule
 /// tentative : au démarrage les échecs sont silencieux
 /// (façon Sparkle, pas de bruit hors ligne) et bornés à
@@ -17232,6 +17262,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 Some(MenuActionClass::Branchee) => match id.as_str() {
+                    "pandia.mises_a_jour" => {
+                        check_updates_manually(&app, &prefs);
+                    }
                     "pandia.preferences" => {
                         open_settings_window(0);
                     }
@@ -21818,6 +21851,26 @@ mod tests {
         }
         assert!(!main.contains(concat!("canal réseau ", "non branché")),
                 "ancien réglage mort encore présent");
+    }
+
+    #[test]
+    fn verification_mise_a_jour_manuelle_menu_nami() {
+        // Garde source : l'entrée menu façon Nami
+        // dispatch vers le geste manuel, réseau configuré
+        // en manuel immédiat (jamais l'intervalle de
+        // démarrage), sinon paquet local ; le réglage
+        // automatique ne bloque pas le geste explicite.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        for requis in [
+            "fn check_updates_manually(",
+            "check_network_update(app, network, ignored, true)",
+            "check_local_update(app, &folder)",
+            "\"pandia.mises_a_jour\" => {",
+            "check_updates_manually(&app, &prefs)",
+        ] {
+            assert!(main.contains(requis),
+                    "branchement mise à jour manuelle absent : {requis}");
+        }
     }
 
     #[test]

@@ -933,6 +933,7 @@ fn menu_label_en(id: &str) -> Option<&'static str> {
         "lecture.image_precedente" => "Previous Frame",
         "fenetre.inspecteur" => "Media Info",
         "pandia.raccourcis" => "Keyboard Shortcuts",
+        "pandia.mises_a_jour" => "Check for Updates…",
         "pandia.preferences" => "Preferences…",
         _ => return None,
     })
@@ -1060,7 +1061,8 @@ fn subtitle_tracks_submenu(
 /// piste, secondaire, affichage), réglages rapides,
 /// playlist, plein écran, toujours au premier plan,
 /// mini-lecteur, capture, boucle A-B, image suivante et
-/// précédente, infos média, raccourcis, préférences.
+/// précédente, infos média, raccourcis, recherche de
+/// mises à jour, préférences.
 /// Le bouton « Menu » et le clic droit vidéo affichent
 /// exactement cette liste (voir `context_menu.rs`) ;
 /// géométrie Pandia actuelle gardée (rayons 8/4,
@@ -1175,6 +1177,16 @@ pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
             .checked(ctx.inspector_open),
         MenuItem::new("pandia.raccourcis", "Raccourcis clavier")
             .shortcut("Maj+Ctrl+K"),
+        // Vérification manuelle façon Nami, entre les
+        // raccourcis et les préférences : toujours
+        // activable, même sans média ; le verdict honnête
+        // (canal réseau, dossier local ou copie non
+        // installée) est dit au clic, jamais grisé en
+        // silence.
+        MenuItem::new(
+            "pandia.mises_a_jour",
+            "Rechercher des mises à jour…",
+        ),
         MenuItem::new("pandia.preferences", "Préférences…")
             .shortcut("Ctrl+,"),
     ];
@@ -1258,6 +1270,7 @@ mod tests {
                 "lecture.image_precedente",
                 "fenetre.inspecteur",
                 "pandia.raccourcis",
+                "pandia.mises_a_jour",
                 "pandia.preferences",
             ]
         );
@@ -1331,6 +1344,7 @@ mod tests {
             ("lecture.capture", "Take Screenshot"),
             ("fenetre.inspecteur", "Media Info"),
             ("pandia.raccourcis", "Keyboard Shortcuts"),
+            ("pandia.mises_a_jour", "Check for Updates…"),
             ("pandia.preferences", "Preferences…"),
         ] {
             assert_eq!(item(&menus, id).label, expected, "{id}");

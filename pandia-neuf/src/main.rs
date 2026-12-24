@@ -13610,6 +13610,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // complète que le menu Vidéo > Mode musique,
                 // retour exact taille/position ; inerte hors
                 // musique, jamais une entrée surprise.
+                // Entrée/sortie mode musique manuelle
+                // façon Nami (menu unique, Ctrl+Alt+M) :
+                // même bascule complète que la sortie
+                // par la zone basse, retour exact
+                // taille/position, refus sans média dit
+                // par le moteur.
+                "music" => {
+                    let (has_media, audio) = {
+                        let s = state_tool.borrow();
+                        (s.has_media, s.audio_only)
+                    };
+                    let ctx = window_context(&app);
+                    let transition = music_tool.borrow_mut()
+                        .toggle_manual(has_media, audio, &ctx);
+                    apply_music_transition(
+                        &app, &music_tool, transition,
+                        always_on_top_tool.get(),
+                        &aspect_lock_tool);
+                    app.set_audio_only(
+                        audio || music_tool.borrow().is_active());
+                }
                 "music-return" => {
                     if music_tool.borrow().is_active() {
                         let (has_media, audio) = {
@@ -17425,6 +17446,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     "fenetre.mini" => app.invoke_tool_clicked("pip".into()),
+                    "fenetre.musique" => app.invoke_tool_clicked("music".into()),
                     "fenetre.inspecteur" => toggle_inspector_window(),
                     // Registre et dispatch ont divergé : dit, pas simulé.
                     _ => app.set_notice(if app.get_lang_en() {
@@ -19201,8 +19223,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres · Ctrl+0/1/2/3 taille fenêtre moitié/réelle/double/écran, Ctrl+-/= plus petit/plus grand · Ctrl+Alt+V/S/A piste vidéo/sous-titres/audio suivante",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position · Ctrl+0/1/2/3 window half/actual/double/fit screen, Ctrl+-/= smaller/bigger · Ctrl+Alt+V/S/A next video/subtitle/audio track",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres · Ctrl+0/1/2/3 taille fenêtre moitié/réelle/double/écran, Ctrl+-/= plus petit/plus grand · Ctrl+Alt+V/S/A piste vidéo/sous-titres/audio suivante · Ctrl+Alt+M mode musique",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position · Ctrl+0/1/2/3 window half/actual/double/fit screen, Ctrl+-/= smaller/bigger · Ctrl+Alt+V/S/A next video/subtitle/audio track · Ctrl+Alt+M music mode",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Ctrl+D : même dispatch que le menu
@@ -19295,6 +19317,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     refresh();
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
+                "music-mode" => app.invoke_tool_clicked("music".into()),
                 "history" => open_history_window(),
                 "settings" => open_settings_window(0),
                 // Maj+Ctrl+K/S/P façon Nami : page
@@ -22124,6 +22147,30 @@ mod tests {
         let rotation = prod.find("format!(\"Rotation :").unwrap();
         assert!(format < rotation,
                 "pivots avant rotation façon Nami");
+    }
+
+    #[test]
+    fn mode_musique_manuel_nami() {
+        // Garde source : entrée menu unique et
+        // Ctrl+Alt+M dispatchent vers la même bascule
+        // manuelle que la sortie zone basse.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "\"fenetre.musique\" => app.invoke_tool_clicked(\"music\".into())",
+            "\"music-mode\" => app.invoke_tool_clicked(\"music\".into())",
+            "\"music\" => {",
+            ".toggle_manual(has_media, audio, &ctx)",
+        ] {
+            assert!(prod.contains(requis),
+                    "mode musique manuel absent : {requis}");
+        }
+        assert_eq!(
+            prod.matches(".toggle_manual(has_media, audio, &ctx)")
+                .count(),
+            2,
+            "entrée et sortie, même bascule");
     }
 
     #[test]

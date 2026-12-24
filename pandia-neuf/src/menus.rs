@@ -777,6 +777,7 @@ fn menu_label_en(id: &str) -> Option<&'static str> {
         "video.plein_ecran" => "Full Screen",
         "video.flotter" => "Always on Top",
         "fenetre.mini" => "Mini Player",
+        "fenetre.musique" => "Music Mode",
         "lecture.capture" => "Take Screenshot",
         "lecture.boucle_ab" => "A-B Loop",
         "lecture.image_suivante" => "Next Frame",
@@ -1005,6 +1006,14 @@ pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
         MenuItem::new("fenetre.mini", "Mini-lecteur")
             .shortcut("Maj+Ctrl+M")
             .checked(ctx.mini),
+        // Mode musique manuel façon Nami : chez lui dans
+        // le menu « … » de l'OSC, fusionné ici dans le
+        // menu unique comme les autres entrées de ce
+        // menu ; coché = carré musique actif.
+        MenuItem::new("fenetre.musique", "Mode musique")
+            .shortcut("Ctrl+Alt+M")
+            .enabled(media)
+            .checked(ctx.music_mode),
         MenuItem::separator("menu.sep.5"),
         MenuItem::new(
             "lecture.capture",
@@ -1106,6 +1115,7 @@ mod tests {
                 "video.plein_ecran",
                 "video.flotter",
                 "fenetre.mini",
+                "fenetre.musique",
                 "lecture.capture",
                 "lecture.boucle_ab",
                 "lecture.image_suivante",
@@ -1382,6 +1392,13 @@ mod tests {
         assert!(!item(&menus, "video.plein_ecran").enabled);
         assert!(!item(&menus, "video.flotter").enabled);
         assert_eq!(item(&menus, "video.flotter").checked, Some(true));
+        // Mode musique manuel coché quand actif, grisé
+        // sans média.
+        assert_eq!(item(&menus, "fenetre.musique").checked, Some(true));
+        assert!(item(&menus, "fenetre.musique").enabled);
+        let menus = build_menus(&MenuContext::default());
+        assert!(!item(&menus, "fenetre.musique").enabled);
+        assert_eq!(item(&menus, "fenetre.musique").checked, Some(false));
         // Mini : plein écran possible, premier plan forcé.
         let mut ctx = media_ctx();
         ctx.mini = true;
@@ -1746,6 +1763,7 @@ mod tests {
             ("panneau.reglages_rapides", "Maj+Ctrl+S"),
             ("lecture.panneau_playlist", "Maj+Ctrl+P"),
             ("fenetre.mini", "Maj+Ctrl+M"),
+            ("fenetre.musique", "Ctrl+Alt+M"),
             ("video.plein_ecran", "F11"),
             ("fenetre.inspecteur", "Ctrl+I"),
             ("pandia.raccourcis", "Maj+Ctrl+K"),

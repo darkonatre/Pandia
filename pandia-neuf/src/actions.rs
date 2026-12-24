@@ -145,6 +145,7 @@ pub const MENU_BRANCHEES: &[(&str, Option<&str>)] = &[
     ("fichier.ouvrir_url", Some("Ctrl+U")),
     ("fichier.recent.vider", None),
     ("fenetre.inspecteur", Some("Ctrl+I")),
+    ("fenetre.musique", Some("Ctrl+Alt+M")),
     ("fenetre.mini", Some("Maj+Ctrl+M")),
     ("lecture.boucle_ab", None),
     ("lecture.capture", None),

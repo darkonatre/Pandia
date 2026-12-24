@@ -422,6 +422,12 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
                 Key::Char('a' | 'æ') if !event.shift => {
                     Some("cycle-audio")
                 }
+                // Mode musique manuel façon Nami
+                // Ctrl+Alt+M ; sur AZERTY AltGr+M tape
+                // « µ », les deux formes valent bascule.
+                Key::Char('m' | 'µ') if !event.shift => {
+                    Some("music-mode")
+                }
                 _ => None,
             };
         }
@@ -659,6 +665,7 @@ mod tests {
         for (key, action) in [
             ("v", "cycle-video"), ("s", "cycle-sub"),
             ("a", "cycle-audio"), ("æ", "cycle-audio"),
+            ("m", "music-mode"), ("µ", "music-mode"),
         ] {
             let mut e = ev(key);
             e.ctrl = true;

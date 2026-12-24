@@ -8065,7 +8065,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // jamais persisté.
     let aspect_lock = Rc::new(std::cell::Cell::new(
         pandia_neuf::aspect_lock::AspectLock::new()));
-    let url_new_window = Rc::new(std::cell::Cell::new(false));
     // Glisser du bord d'une sidebar : famille (1 playlist,
     // 2 réglages) et largeur de réglage capturées à la
     // prise, None hors glisser. Cell Copy, aucun emprunt
@@ -10712,25 +10711,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let state = state.clone();
         let weak = app.as_weak();
         let playlist_url = playlist.clone();
-        let url_new_window = url_new_window.clone();
         let aspect_lock_url = aspect_lock.clone();
         let music_url = music_mode.clone();
         let always_on_top_url = always_on_top.clone();
         let current_url = current_path.clone();
         let resume_url = pending_resume.clone();
-        let weak_url = app.as_weak();
         Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
             let url = item.path.trim().to_string();
             if url.is_empty() { return; }
             let title = item.display_title();
-            if url_new_window.replace(false) {
-                if let Err(e) = spawn_new_window(&url,
-                    weak_url.upgrade().map(|a| a.get_lang_en())
-                        .unwrap_or(false)) {
-                    if let Some(app) = weak_url.upgrade() { app.set_notice(e.into()); }
-                }
-                return;
-            }
             // Adresse audio (.mp3…) : même carré automatique
             // qu'un fichier local ; flux vidéo : film.
             // Nouvelle adresse = nouveau média : aucune
@@ -10802,8 +10791,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // jouées ni écartées. Existence revérifiée ici : un
     // fichier disparu depuis l'import devient grisé, un
     // restauré redevient lisible. Une adresse en tête
-    // des lisibles passe par l'ouverture d'adresse, sauf
-    // si une saisie « nouvelle fenêtre » est en attente :
+    // des lisibles passe par l'ouverture d'adresse :
     // jamais de fenêtre surprise pour un fichier déposé
     // ou transmis (même garde que l'instance unique).
     let open_launch_items: Rc<
@@ -10813,7 +10801,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let open_with_folder = open_with_folder.clone();
         let open_url_item = open_url_item.clone();
         let queue_items = queue_items.clone();
-        let url_new_window = url_new_window.clone();
         let weak = app.as_weak();
         Rc::new(move |items: Vec<pandia_neuf::launch::LaunchItem>| {
             // Un seul élément porté (dialogue, dépôt,
@@ -10823,7 +10810,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // scan de dossier.
             if items.len() == 1
                 && !pandia_neuf::launch::is_stream_url(&items[0].path)
-                && !url_new_window.get()
             {
                 let item = items.into_iter().next()
                     .expect("un élément présent");
@@ -10862,9 +10848,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if !head.is_empty() {
                 queue_items(head);
             }
-            if pandia_neuf::launch::is_stream_url(&first.path)
-                && !url_new_window.get()
-            {
+            if pandia_neuf::launch::is_stream_url(&first.path) {
                 open_url_item(first);
             } else {
                 open_item(first);
@@ -10878,32 +10862,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // file://) se déplie comme au lancement, titres et
         // absents grisés compris, au lieu d'un loadfile sur
         // le .m3u lui-même. Flux réseau (HLS .m3u8 compris)
-        // et « nouvelle fenêtre » gardent la voie adresse.
+        // gardent la voie adresse.
         let open_url_item = open_url_item.clone();
         let open_launch_items = open_launch_items.clone();
-        let url_new_window = url_new_window.clone();
         let weak = app.as_weak();
         app.on_open_url(move |url| {
             let input = url.trim().to_string();
-            if !url_new_window.get() {
-                if let Some((items, _ignored)) =
-                    pandia_neuf::launch::address_playlist_items(
-                        &input,
-                        |item| std::path::Path::new(item).is_file(),
-                    )
-                {
-                    if items.is_empty() {
-                        if let Some(app) = weak.upgrade() {
-                            app.set_notice(video_notice(
-                                "Liste de lecture introuvable ou sans média : rien n'a été ouvert.",
-                                "Playlist not found or without media: nothing was opened.",
-                                app.get_lang_en()).into());
-                        }
-                    } else {
-                        open_launch_items(items);
+            if let Some((items, _ignored)) =
+                pandia_neuf::launch::address_playlist_items(
+                    &input,
+                    |item| std::path::Path::new(item).is_file(),
+                )
+            {
+                if items.is_empty() {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_notice(video_notice(
+                            "Liste de lecture introuvable ou sans média : rien n'a été ouvert.",
+                            "Playlist not found or without media: nothing was opened.",
+                            app.get_lang_en()).into());
                     }
-                    return;
+                } else {
+                    open_launch_items(items);
                 }
+                return;
             }
             open_url_item(pandia_neuf::launch::LaunchItem::new(input));
         });
@@ -17191,7 +17172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone(); let state = state.clone();
         let menu_context = menu_context.clone();
         let track_store = track_store.clone();
-        let always_on_top = always_on_top.clone(); let url_new_window = url_new_window.clone();
+        let always_on_top = always_on_top.clone();
         let music_dispatch = music_mode.clone();
         let aspect_lock_dispatch = aspect_lock.clone();
         let history_clear_confirm = history_clear_confirm.clone();
@@ -17268,7 +17249,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "fichier.ouvrir" => app.invoke_open_file(),
                     "fichier.ouvrir_nouvelle_fenetre" => pick_and_spawn_new_window(&app),
                     "fichier.ouvrir_url" => {
-                        url_new_window.set(false); app.set_url_open(true);
+                        app.set_url_open(true);
                     }
                     "fichier.recent.vider" => {
                         disarm_history_clear(&app, &history_clear_confirm);
@@ -18790,7 +18771,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_row_map_key = history_row_map.clone();
         let history_sidebar_selection_key =
             history_sidebar_selection.clone();
-        let url_new_window = url_new_window.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta, repeat| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -19168,7 +19148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Ctrl+U façon Nami : même dialogue que
                 // l'entrée du menu unique.
                 "open-url" => {
-                    url_new_window.set(false); app.set_url_open(true);
+                    app.set_url_open(true);
                 }
                 // Coller façon IINA, état vide compris.
                 "paste" => paste_clipboard(),
@@ -21001,6 +20981,35 @@ mod tests {
             let zone = &ui[pos..pos + 900.min(ui.len() - pos)];
             assert!(zone.contains("event.text == Key.Escape"),
                     "Échap absent sur {champ}");
+        }
+    }
+
+    #[test]
+    fn url_nouvelle_fenetre_purgee_regle1_nami() {
+        // URL en nouvelle fenêtre absente de Nami (menu :
+        // ouvrir une URL et ouvrir dans une nouvelle
+        // fenêtre sont deux entrées séparées), purgée
+        // (règle n°1) : le drapeau n'était jamais mis à
+        // vrai par aucune surface (menu plat, clic droit,
+        // Ctrl+U, raccourcis personnalisables, OSC,
+        // réglages rapides, menus de ligne, SMTC/barre des
+        // tâches/touches média, CLI, instance unique),
+        // sa branche d'ouverture était donc inatteignable
+        // et ses gardes toujours vraies. Voisins vivants
+        // gardés : dialogue URL dans cette fenêtre,
+        // nouvelle fenêtre pour un fichier choisi ou
+        // déposé, dépliage d'une liste locale tapée.
+        let main = include_str!("main.rs");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        let absent = concat!("url_new", "_window");
+        assert!(!prod.contains(absent),
+                "URL nouvelle fenêtre orpheline : {absent}");
+        for requis in ["app.set_url_open(true)",
+                       "pick_and_spawn_new_window",
+                       "address_playlist_items",
+                       "spawn_new_window"] {
+            assert!(prod.contains(requis),
+                    "voisin vivant absent : {requis}");
         }
     }
 

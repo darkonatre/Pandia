@@ -1011,9 +1011,12 @@ mod tests {
             "unplayable_click_notice(",
             "skipped_missing_notice(",
             "no_playable_notice(",
+            // Revérification à l'affichage de la
+            // sidebar (le menu plat ne liste plus la
+            // playlist, contexte purgé).
             "row.missing = it.missing;",
             "entry.missing = item.missing;",
-            "playlist_missing,",
+            "recheck_missing_flags(\n                            &mut playlist.borrow_mut());",
         ] {
             assert!(main.contains(requis),
                 "câblage absents absent : {requis}");

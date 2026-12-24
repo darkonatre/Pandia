@@ -1078,11 +1078,7 @@ mod tests {
         // Échap revient au niveau parent.
         let ctx = MenuContext {
             has_media: true,
-            playlist_count: 3,
-            chapter_count: 2,
             recent_count: 2,
-            video_track_count: 1,
-            audio_track_count: 2,
             subtitle_track_count: 2,
             ..Default::default()
         };
@@ -1272,8 +1268,6 @@ mod tests {
     fn context_menus() -> Vec<Menu> {
         let ctx = MenuContext {
             has_media: true,
-            playlist_count: 2,
-            audio_track_count: 1,
             subtitle_track_count: 1,
             ..MenuContext::default()
         };

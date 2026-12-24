@@ -28,154 +28,48 @@
 //! libellé générique numéroté n'est qu'un repli quand le
 //! titre est absent ou vide après nettoyage.
 
-use crate::audio_devices::{AudioDevice, AudioDeviceSelection};
-
-/// Panneau latéral actuellement affiché (un seul à la fois).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Sidebar {
-    #[default]
-    None,
-    Playlist,
-    Chapters,
-    History,
-    Video,
-    Audio,
-    Subtitles,
-    Plugins,
-}
-
-/// Format d'image choisi (menu Vidéo ▸ Format d'image).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AspectRatio {
-    #[default]
-    Default,
-    R4_3,
-    R5_4,
-    R16_9,
-    R16_10,
-    R1_1,
-    R3_2,
-    R2_21_1,
-    R2_35_1,
-    R2_39_1,
-}
-
-/// Rotation choisie (menu Vidéo ▸ Rotation).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Rotation {
-    #[default]
-    Deg0,
-    Deg90,
-    Deg180,
-    Deg270,
-}
-
-/// État minimal dont dérivent coches et grisés des menus.
-///
-/// Les compteurs (`*_count`) alimentent les sous-menus dynamiques
-/// (récents, liste de lecture, chapitres, pistes) : à zéro, le
-/// sous-menu contient un unique élément grisé « Aucun… » et les
-/// actions associées sont grisées. Les indices `current_*`
-/// (base 0) cochent l'élément actif du sous-menu correspondant.
+/// État minimal dont dérivent coches et grisés du menu
+/// plat : seuls les champs réellement lus par
+/// [`build_menus`] et le registre d'actions vivent ici.
+/// Les compteurs alimentent les sous-menus dynamiques
+/// (récents, pistes de sous-titres) et les indices
+/// `current_*` (base 0) cochent la piste active.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MenuContext {
     pub has_media: bool,
     pub paused: bool,
     pub fullscreen: bool,
-    /// Vitesse de lecture (1.0 = normale, bornes IINA 0.25..=16).
-    pub speed: f64,
-    /// Volume 0..=130 façon IINA.
-    pub volume: f64,
-    pub muted: bool,
-    /// Deux sidebars simultanées façon IINA : emplacement
-    /// Playlist/Chapitres et emplacement famille Réglages,
-    /// coches indépendantes (les deux peuvent être cochées
-    /// en même temps, chacune son onglet).
-    pub playlist_sidebar: Option<Sidebar>,
-    pub settings_sidebar: Option<Sidebar>,
+    /// Onglet Playlist du panneau playlist/chapitres
+    /// affiché : coche l'entrée Playlist (l'onglet
+    /// Chapitres ou Historique ne la coche pas).
+    pub playlist_tab_open: bool,
+    /// Panneau des réglages rapides ouvert, quel que
+    /// soit son onglet : coche son entrée.
+    pub quick_settings_open: bool,
     /// Mini-lecteur actif.
     pub mini: bool,
-    /// Incrustation (Picture in Picture) active.
-    pub pip: bool,
-    /// Mode musique actif (menu Vidéo).
+    /// Mode musique actif.
     pub music_mode: bool,
-    /// Audio seul (pochette comprise) : les actions de
-    /// géométrie vidéo n'ont pas de film à viser.
-    pub audio_only: bool,
-    /// « Ajuster la fenêtre à la vidéo » réellement
-    /// possible (layout::fit_available côté appelant :
-    /// vidéo connue, hors musique/mini/plein écran).
-    pub fit_window_available: bool,
     pub loop_ab: bool,
-    pub loop_file: bool,
-    pub loop_playlist: bool,
     pub always_on_top: bool,
-    pub lock_aspect: bool,
-    pub deinterlace: bool,
     pub hide_subtitles: bool,
     pub hide_secondary_subtitles: bool,
-    pub aspect: AspectRatio,
-    pub rotation: Rotation,
-    pub flip_horizontal: bool,
-    pub flip_vertical: bool,
-    /// Délai audio en secondes (0 = aucun).
-    pub audio_delay_s: f64,
-    /// Délai des sous-titres en secondes (0 = aucun).
-    pub subtitle_delay_s: f64,
     pub recent_count: usize,
-    pub playlist_count: usize,
-    pub chapter_count: usize,
-    pub video_track_count: usize,
-    pub audio_track_count: usize,
     pub subtitle_track_count: usize,
-    /// Libellés réels des sous-menus dynamiques, alignés par index
-    /// sur les compteurs ci-dessus (qui restent l'autorité pour les
-    /// ids et les bornes d'actions). `None`, absent, vide ou blanc
-    /// = repli générique numéroté. Tout libellé est nettoyé et borné
-    /// par [`clean_menu_label`] au moment de construire les menus,
-    /// quoi qu'ait fourni l'appelant (libmpv, historique, playlist).
+    /// Libellés réels des sous-menus dynamiques, alignés
+    /// par index sur les compteurs. `None`, absent, vide
+    /// ou blanc = repli générique numéroté, nettoyé et
+    /// borné par [`clean_menu_label`] à la construction.
     pub recent_labels: Vec<Option<String>>,
-    pub playlist_labels: Vec<Option<String>>,
-    /// Entrées playlist absentes grisées façon IINA,
-    /// alignées sur `playlist_labels` : grisées dans le
-    /// sous-menu Liste de lecture, mention
-    /// « introuvable », jamais activables.
-    pub playlist_missing: Vec<bool>,
-    pub chapter_labels: Vec<Option<String>>,
-    pub video_track_labels: Vec<Option<String>>,
-    pub audio_track_labels: Vec<Option<String>>,
     pub subtitle_track_labels: Vec<Option<String>>,
-    pub current_playlist_index: Option<usize>,
-    pub current_chapter_index: Option<usize>,
-    pub current_video_track: Option<usize>,
-    pub current_audio_track: Option<usize>,
     pub current_subtitle_track: Option<usize>,
     pub current_secondary_subtitle_track: Option<usize>,
-    /// Périphériques de sortie réels (libmpv
-    /// `audio-device-list`, `auto` déjà écarté : il est
-    /// représenté par « Par défaut (automatique) ») et
-    /// sélection courante déduite de `audio-device`.
-    /// Liste vide = aucun périphérique détecté : le menu
-    /// garde « Par défaut » activable et un placeholder
-    /// grisé honnête.
-    pub audio_devices: Vec<AudioDevice>,
-    pub audio_device_selection: AudioDeviceSelection,
-    /// Fichier en cours éligible à la corbeille (local,
-    /// existant, pas un flux) : calculé par l'appelant via
-    /// `trash::eligibility`, revérifié au clic et à la
-    /// confirmation. Faux = entrée grisée, jamais un clic
-    /// qui découvre l'impossibilité après coup.
-    pub can_delete_current_file: bool,
-    /// Média en cours déjà favori playlist (`None` sans
-    /// média) : coche et libellé Lecture/clic droit.
-    pub current_favorite: Option<bool>,
-    pub libmpv_available: bool,
-    /// Fenêtre Inspecteur séparée ouverte (coche Fenêtre >
-    /// Inspecteur, bascule Ctrl+I, état vide sans média).
+    /// Fenêtre Inspecteur séparée ouverte (coche de
+    /// l'entrée Infos média, bascule Ctrl+I).
     pub inspector_open: bool,
-    /// Interface en anglais : seuls les libellés des menus
-    /// changent, jamais les ids, actions, coches, grisés,
-    /// raccourcis réels ni noms fournis par l'utilisateur.
+    /// Interface en anglais : seuls les libellés du menu
+    /// changent, jamais les ids, actions, coches,
+    /// grisés, raccourcis réels ni noms utilisateur.
     pub lang_en: bool,
 }
 
@@ -185,54 +79,20 @@ impl Default for MenuContext {
             has_media: false,
             paused: true,
             fullscreen: false,
-            speed: 1.0,
-            volume: 100.0,
-            muted: false,
-            playlist_sidebar: None,
-            settings_sidebar: None,
+            playlist_tab_open: false,
+            quick_settings_open: false,
             mini: false,
-            pip: false,
             music_mode: false,
-            audio_only: false,
-            fit_window_available: false,
             loop_ab: false,
-            loop_file: false,
-            loop_playlist: false,
             always_on_top: false,
-            lock_aspect: false,
-            deinterlace: false,
             hide_subtitles: false,
             hide_secondary_subtitles: false,
-            aspect: AspectRatio::default(),
-            rotation: Rotation::default(),
-            flip_horizontal: false,
-            flip_vertical: false,
-            audio_delay_s: 0.0,
-            subtitle_delay_s: 0.0,
             recent_count: 0,
-            playlist_count: 0,
-            chapter_count: 0,
-            video_track_count: 0,
-            audio_track_count: 0,
             subtitle_track_count: 0,
             recent_labels: Vec::new(),
-            playlist_labels: Vec::new(),
-            playlist_missing: Vec::new(),
-            chapter_labels: Vec::new(),
-            video_track_labels: Vec::new(),
-            audio_track_labels: Vec::new(),
             subtitle_track_labels: Vec::new(),
-            current_playlist_index: None,
-            current_chapter_index: None,
-            current_video_track: None,
-            current_audio_track: None,
             current_subtitle_track: None,
             current_secondary_subtitle_track: None,
-            audio_devices: Vec::new(),
-            audio_device_selection: AudioDeviceSelection::default(),
-            can_delete_current_file: false,
-            current_favorite: None,
-            libmpv_available: false,
             inspector_open: false,
             lang_en: false,
         }
@@ -1132,10 +992,10 @@ pub fn build_menus(ctx: &MenuContext) -> Vec<Menu> {
             "Réglages rapides",
         )
         .shortcut("Maj+Ctrl+S")
-        .checked(ctx.settings_sidebar.is_some()),
+        .checked(ctx.quick_settings_open),
         MenuItem::new("lecture.panneau_playlist", "Playlist")
             .shortcut("Maj+Ctrl+P")
-            .checked(ctx.playlist_sidebar == Some(Sidebar::Playlist)),
+            .checked(ctx.playlist_tab_open),
         MenuItem::separator("menu.sep.4"),
         // Pas de plein écran depuis le carré musique ; en
         // mini il reste possible.
@@ -1206,16 +1066,8 @@ mod tests {
         MenuContext {
             has_media: true,
             paused: false,
-            playlist_count: 3,
-            chapter_count: 4,
-            video_track_count: 1,
-            audio_track_count: 2,
             subtitle_track_count: 2,
-            current_audio_track: Some(1),
             current_subtitle_track: Some(0),
-            current_chapter_index: Some(2),
-            can_delete_current_file: true,
-            fit_window_available: true,
             ..MenuContext::default()
         }
     }
@@ -1468,8 +1320,8 @@ mod tests {
         ctx.current_secondary_subtitle_track = Some(1);
         // Deux sidebars simultanées : la coche playlist
         // coexiste avec la coche réglages rapides.
-        ctx.settings_sidebar = Some(Sidebar::Audio);
-        ctx.playlist_sidebar = Some(Sidebar::Playlist);
+        ctx.quick_settings_open = true;
+        ctx.playlist_tab_open = true;
         let menus = build_menus(&ctx);
         for id in [
             "video.plein_ecran",

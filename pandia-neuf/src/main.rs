@@ -8530,9 +8530,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let chapters_timer = chapters.clone();
         let drop_subtitles_timer = pending_drop_subtitles.clone();
         let menu_nav_timer = menu_nav.clone();
-        let menu_context_timer = menu_context.clone();
-        let menu_scroll_timer = menu_scroll.clone();
-        let menu_hover_pending_timer = menu_hover_pending.clone();
         let aspect_lock_timer = aspect_lock.clone();
         let music_timer = music_mode.clone();
         let always_on_top_timer = always_on_top.clone();
@@ -8560,18 +8557,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut last_theme: Option<pandia_neuf::theme::EffectiveTheme> =
             Some(current_theme(pref_choice(
                 &prefs_timer.borrow(), "interface.theme")));
-        let row_target_timer = row_target.clone();
-        let title_target_timer = title_target.clone();
         let screenshot_timer_state = screenshot_state.clone();
         let engine_rx_timer = engine_rx.clone();
         let engine_tx_timer = engine_tx.clone();
         let event_tx_timer = tx.clone();
-        // Dernier état périphériques audio notifié par
-        // libmpv (propriétés observées) : liste parsée et
-        // courant, `None` externe = pas encore notifié.
-        let mut audio_devices_live: Option<Vec<pandia_neuf::audio_devices::AudioDevice>> =
-            None;
-        let mut audio_current_live: Option<Option<String>> = None;
         let mut last_save = Instant::now();
         // Dernier couple chemin/position écrit : en pause,
         // rien n'a bougé, aucune écriture disque.
@@ -8899,7 +8888,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut resume_seek: Option<f64> = None;
             let mut playlist_next: Option<usize> = None;
             let mut dropped_subtitles: Vec<String> = Vec::new();
-            let mut audio_refresh_pending = false;
             let mut quit = false;
             for ev in queue.drain() {
                 match ev {
@@ -9123,236 +9111,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             eprintln!("[pandia-neuf] frame-drop-count={d}");
                         }
                     }
-                    PlayerEvent::AudioDeviceChanged(current) => {
-                        audio_current_live = Some(current);
-                        audio_refresh_pending = true;
-                    }
-                    PlayerEvent::AudioDeviceListChanged(maps) => {
-                        // Liste illisible/indisponible : garder
-                        // la précédente plutôt que vider le menu.
-                        if let Some(maps) = maps {
-                            audio_devices_live = Some(
-                                pandia_neuf::audio_devices::parse_audio_devices(&maps));
-                        }
-                        audio_refresh_pending = true;
-                    }
-                }
-            }
-            // Périphériques audio notifiés par libmpv :
-            // contexte de menu mis à jour (bornes des ids
-            // dynamiques comprises), et si un menu est
-            // ouvert, instantané reconstruit depuis le même
-            // contexte — seul l'audio change — en préservant
-            // famille, cascade et sélections
-            // (menu_nav::refresh_menus). Aucun emprunt ne
-            // traverse publish_menu.
-            if audio_refresh_pending {
-                let devices = audio_devices_live.clone().unwrap_or_else(|| {
-                    menu_context_timer.borrow().audio_devices.clone()
-                });
-                let pref_device =
-                    pref_text(&prefs_timer.borrow(), "audio.output_device");
-                let current = audio_current_live.clone().flatten()
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(pref_device);
-                let selection =
-                    pandia_neuf::audio_devices::selection_for_current(
-                        Some(&current), &devices);
-                enum AudioMenuRefresh { None, Publish(MenuView), Close }
-                let refresh = {
-                    let mut ctx = menu_context_timer.borrow_mut();
-                    if ctx.audio_devices == devices
-                        && ctx.audio_device_selection == selection {
-                        AudioMenuRefresh::None
-                    } else {
-                        ctx.audio_devices = devices;
-                        ctx.audio_device_selection = selection;
-                        let mut menus = pandia_neuf::menus::build_menus(&ctx);
-                        let context_menu = pandia_neuf::context_menu::context_menu_from_menus(&menus);
-                        // Le menu contextuel ouvert se
-                        // rafraîchit comme une famille : même
-                        // instantané, ancre et sélection
-                        // préservées par refresh_menus. Menu
-                        // de ligne : reconstruit depuis la
-                        // cible revérifiée (identité, bornes
-                        // fraîches), jamais remplacé par le
-                        // menu vidéo ; cible périmée = pas de
-                        // menu de ligne, refresh échoue et le
-                        // menu se ferme proprement.
-                        let lang_en = ctx.lang_en;
-                        let row_open = menu_nav_timer
-                            .try_borrow()
-                            .map(|slot| {
-                                slot.as_ref()
-                                    .is_some_and(|nav| nav.is_row_context())
-                            })
-                            .unwrap_or(false);
-                        let title_open = menu_nav_timer
-                            .try_borrow()
-                            .map(|slot| {
-                                slot.as_ref()
-                                    .is_some_and(|nav| nav.is_title_context())
-                            })
-                            .unwrap_or(false);
-                        if title_open {
-                            // Menu chemin : reconstruit depuis
-                            // la cible revérifiée contre le
-                            // média courant ; média changé =
-                            // pas de menu, refresh échoue et
-                            // le menu se ferme proprement.
-                            let target = title_target_timer
-                                .try_borrow()
-                                .ok()
-                                .and_then(|target| target.clone());
-                            let current = current_timer
-                                .try_borrow()
-                                .map(|path| resolve_title_identity(&path))
-                                .unwrap_or_default();
-                            if let Some(menu) = target
-                                .as_ref()
-                                .filter(|target| {
-                                    target.still_valid(&current)
-                                })
-                                .map(|target| {
-                                    pandia_neuf::context_menu::title_path_menu_lang(
-                                        target, lang_en)
-                                })
-                            {
-                                menus.push(menu);
-                            }
-                        } else if row_open {
-                            let target = row_target_timer
-                                .try_borrow()
-                                .ok()
-                                .and_then(|target| target.clone());
-                            let row = target.as_ref().and_then(|target| {
-                                let playlist =
-                                    playlist_timer.try_borrow().ok()?;
-                                let history =
-                                    history_timer.try_borrow().ok()?;
-                                let current = row_snapshot(
-                                    target.kind,
-                                    &playlist,
-                                    &history,
-                                );
-                                if !target.still_valid(
-                                    dual_panels(&app),
-                                    app.get_playlist_tab(),
-                                    &current,
-                                ) {
-                                    return None;
-                                }
-                                let (count, current, missing, trash_enabled, is_stream,
-                                     play_next_selected, browser_enabled) =
-                                    match target.kind {
-                                    pandia_neuf::context_menu::RowKind::Playlist => {
-                                        let item = playlist.items()
-                                            .get(target.index);
-                                        let path = item.map(|i| {
-                                            i.path.to_string_lossy().into_owned()
-                                        });
-                                        (playlist.len(),
-                                         playlist.current_index(),
-                                         item.is_some_and(|i| i.missing),
-                                         path.as_deref().is_some_and(|path| {
-                                             pandia_neuf::trash::history_trash_enabled(path)
-                                         }),
-                                         path.as_deref().is_some_and(
-                                             pandia_neuf::launch::is_stream_url),
-                                         // Ligne saisie dans une
-                                         // sélection de plusieurs :
-                                         // Jouer ensuite vise le bloc.
-                                         if playlist.is_selected(target.index)
-                                             && playlist.selected_count() > 1
-                                         {
-                                             playlist.play_next_selected_state()
-                                         } else {
-                                             None
-                                         },
-                                         path.as_deref().is_some_and(
-                                             pandia_neuf::launch::is_browser_url))
-                                    }
-                                    pandia_neuf::context_menu::RowKind::History => {
-                                        let entry = history.recents
-                                            .get(target.index);
-                                        let enabled = entry
-                                            .is_some_and(|entry| {
-                                                pandia_neuf::trash::history_trash_enabled(&entry.path)
-                                            });
-                                        let path = entry
-                                            .map(|entry| entry.path.as_str());
-                                        (history.recents.len(), None, false, enabled,
-                                         path.is_some_and(
-                                             pandia_neuf::launch::is_stream_url),
-                                         None,
-                                         path.is_some_and(
-                                             pandia_neuf::launch::is_browser_url))
-                                    }
-                                };
-                                pandia_neuf::context_menu::row_menu_lang(
-                                    target.kind,
-                                    target.index,
-                                    count,
-                                    current,
-                                    missing,
-                                    playlist.selected_count(),
-                                    playlist.can_move_selection(true),
-                                    playlist.can_move_selection(false),
-                                    trash_enabled,
-                                    is_stream,
-                                    play_next_selected,
-                                    browser_enabled,
-                                    &target.subtitles,
-                                    target.kind
-                                        == pandia_neuf::context_menu::RowKind::Playlist
-                                        && playlist.items()
-                                            .get(target.index)
-                                            .is_some_and(|item| {
-                                                pandia_neuf::panels::playlist_is_favorite(
-                                                    &prefs_timer.borrow()
-                                                        .playlist_favorites,
-                                                    item)
-                                            }),
-                                    lang_en,
-                                )
-                            });
-                            if let Some(row) = row {
-                                menus.push(row);
-                            }
-                        } else {
-                            menus.push(context_menu);
-                        }
-                        drop(ctx);
-                        let mut slot = menu_nav_timer.borrow_mut();
-                        match slot.as_mut() {
-                            Some(nav) => {
-                                if nav.refresh_menus(menus) {
-                                    AudioMenuRefresh::Publish(menu_view(nav))
-                                } else {
-                                    // Famille disparue de
-                                    // l'instantané : fermer plutôt
-                                    // qu'afficher un menu périmé
-                                    // aux bornes incohérentes.
-                                    *slot = None;
-                                    AudioMenuRefresh::Close
-                                }
-                            }
-                            None => AudioMenuRefresh::None,
-                        }
-                    }
-                };
-                match refresh {
-                    AudioMenuRefresh::Publish(view) => {
-                        // Un survol différé visait les anciennes
-                        // lignes : annulé, les index ont pu bouger.
-                        menu_hover_pending_timer.set(None);
-                        publish_menu(&app, Some(view), menu_scroll_timer.get());
-                    }
-                    AudioMenuRefresh::Close => {
-                        menu_hover_pending_timer.set(None);
-                        publish_menu(&app, None, 0.0);
-                    }
-                    AudioMenuRefresh::None => {}
+                    // Périphériques audio : le menu plat ne
+                    // les liste plus (absents de Nami), le
+                    // choix vit aux réglages rapides, relu à
+                    // l'ouverture ; aucun rafraîchissement.
+                    PlayerEvent::AudioDeviceChanged(_)
+                    | PlayerEvent::AudioDeviceListChanged(_) => {}
                 }
             }
             // Choix de pistes du fichier chargé : après le
@@ -16614,7 +16378,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
         let music_menu = music_mode.clone();
-        let aspect_lock_menu = aspect_lock.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
         let current_path_menu = current_path.clone();
         let context_anchor_menu = context_anchor.clone();
@@ -16658,225 +16421,101 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 return;
             }
             // Instantané d'état, emprunt relâché avant libmpv.
-            let (s_has_media, s_paused, s_speed, s_volume, s_audio_only) = {
+            let (s_has_media, s_paused) = {
                 let s = state.borrow();
-                (s.has_media, s.paused, s.speed, s.volume, s.audio_only)
+                (s.has_media, s.paused)
             };
-            // Contexte réel depuis libmpv : pistes, coches, délais,
-            // et libellés réels (langue + titre des pistes, titres
-            // des chapitres) ; repli générique seulement si absent.
-            let (mut vt, mut at, mut st) = (0usize, 0usize, 0usize);
-            let (mut cv, mut ca, mut cs) = (None, None, None);
-            let (mut video_labels, mut audio_labels, mut sub_labels) =
-                (Vec::new(), Vec::new(), Vec::new());
-            let mut chapter_labels: Vec<Option<String>> = Vec::new();
-            let (mut muted, mut loop_file, mut loop_playlist, mut deinterlace, mut hide_subs) =
-                (false, false, false, false, false);
-            let (mut audio_delay, mut sub_delay, mut chapter_idx) = (0.0f64, 0.0f64, None);
-            let mut aspect = pandia_neuf::menus::AspectRatio::Default;
-            let mut rotation = pandia_neuf::menus::Rotation::Deg0;
-            let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
-                (false, false, false, false);
-            let libmpv_available = player.borrow().is_some();
+            // Contexte réel depuis libmpv, au plus juste
+            // pour le menu plat : pistes de sous-titres
+            // (libellés réels langue + titre, sélection
+            // principale et secondaire) et coches boucle
+            // A-B / affichage des sous-titres. Rien d'autre
+            // n'est relu : les anciennes coches des menus
+            // par familles (format, rotation, miroirs,
+            // délais, périphériques…) sont purgées avec
+            // leurs champs de contexte.
+            let mut st = 0usize;
+            let mut cs = None;
+            let mut sub_labels: Vec<Option<String>> = Vec::new();
+            let (mut hide_subs, mut loop_ab, mut hide_secondary) =
+                (false, false, false);
             let mut secondary_idx = None;
             let mut sub_ids: Vec<i64> = Vec::new();
-            // Périphériques de sortie réels + courant ; sans
-            // libmpv, repli honnête sur le réglage persisté
-            // (défaut coché si auto/vide, aucune coche sinon).
-            let pref_device = pref_text(&prefs.borrow(), "audio.output_device");
-            let mut audio_devices = Vec::new();
-            let mut audio_device_selection =
-                pandia_neuf::audio_devices::selection_for_current(
-                    Some(&pref_device), &audio_devices);
             if let Some(m) = player.borrow().as_ref() {
-                audio_devices = pandia_neuf::audio_devices::parse_audio_devices(
-                    &m.get_node_maps("audio-device-list").unwrap_or_default());
-                let current = m.get_string("audio-device")
-                    .filter(|v| !v.trim().is_empty())
-                    .unwrap_or(pref_device);
-                audio_device_selection =
-                    pandia_neuf::audio_devices::selection_for_current(
-                        Some(&current), &audio_devices);
-                // Bornes de bon sens : un compteur aberrant de
-                // libmpv ne doit pas figer l'ouverture du menu.
-                let n = m.get_i64("track-list/count").unwrap_or(0).clamp(0, 512);
+                // Bornes de bon sens : un compteur aberrant
+                // de libmpv ne doit pas figer le menu.
+                let n = m.get_i64("track-list/count")
+                    .unwrap_or(0).clamp(0, 512);
                 for i in 0..n {
-                    let ty = m.get_string(&format!("track-list/{i}/type")).unwrap_or_default();
-                    if !matches!(ty.as_str(), "video" | "audio" | "sub") { continue; }
-                    let sel = m.get_string(&format!("track-list/{i}/selected")).as_deref() == Some("yes");
-                    let lang = m.get_string(&format!("track-list/{i}/lang"));
-                    // Titre de piste, sinon nom propre du fichier
-                    // externe (sous-titres/audio ajoutés).
-                    let title = m.get_string(&format!("track-list/{i}/title"))
+                    let ty = m.get_string(
+                        &format!("track-list/{i}/type"))
+                        .unwrap_or_default();
+                    if ty != "sub" { continue; }
+                    let sel = m.get_string(
+                        &format!("track-list/{i}/selected"))
+                        .as_deref() == Some("yes");
+                    let lang = m.get_string(
+                        &format!("track-list/{i}/lang"));
+                    // Titre de piste, sinon nom propre du
+                    // fichier externe ajouté.
+                    let title = m.get_string(
+                        &format!("track-list/{i}/title"))
                         .filter(|t| !t.trim().is_empty())
-                        .or_else(|| m.get_string(&format!("track-list/{i}/external-filename"))
+                        .or_else(|| m.get_string(&format!(
+                            "track-list/{i}/external-filename"))
                             .and_then(|f| pandia_neuf::menus::file_menu_label(&f)));
                     let label = pandia_neuf::menus::track_menu_label_lang(
-                        lang.as_deref(), title.as_deref(), app.get_lang_en());
-                    match ty.as_str() {
-                        "video" => { if sel { cv = Some(vt); } vt += 1; video_labels.push(label); }
-                        "audio" => { if sel { ca = Some(at); } at += 1; audio_labels.push(label); }
-                        _ => { if sel { cs = Some(st); } st += 1; sub_labels.push(label);
-                               sub_ids.push(m.get_i64(&format!("track-list/{i}/id")).unwrap_or(0)); }
-                    }
+                        lang.as_deref(), title.as_deref(),
+                        app.get_lang_en());
+                    if sel { cs = Some(st); }
+                    st += 1;
+                    sub_labels.push(label);
+                    sub_ids.push(m.get_i64(
+                        &format!("track-list/{i}/id"))
+                        .unwrap_or(0));
                 }
-                let chapters = m.get_i64("chapter-list/count").unwrap_or(0).clamp(0, 1000);
-                chapter_labels = (0..chapters).map(|i| {
-                    m.get_string(&format!("chapter-list/{i}/title"))
-                        .and_then(|t| pandia_neuf::menus::clean_menu_label(&t))
-                }).collect();
-                let yes = |name: &str| m.get_string(name).as_deref() == Some("yes");
-                muted = yes("mute");
-                loop_file = m.get_string("loop-file").as_deref() == Some("inf");
-                loop_playlist = m.get_string("loop-playlist").as_deref() == Some("inf");
-                deinterlace = yes("deinterlace");
-                hide_subs = !yes("sub-visibility");
-                audio_delay = m.get_string("audio-delay").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-                sub_delay = m.get_string("sub-delay").and_then(|v| v.parse().ok()).unwrap_or(0.0);
-                chapter_idx = m.get_i64("chapter").and_then(|c| usize::try_from(c).ok());
-                // Coches réelles : format, rotation,
-                // miroirs, boucle A-B, secondaire.
-                use pandia_neuf::menus::{AspectRatio, Rotation};
-                if let Some(ratio) = m.get_string("video-aspect-override")
-                    .and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0) {
-                    aspect = [
-                        (4.0/3.0, AspectRatio::R4_3), (5.0/4.0, AspectRatio::R5_4),
-                        (16.0/9.0, AspectRatio::R16_9), (16.0/10.0, AspectRatio::R16_10),
-                        (1.0, AspectRatio::R1_1), (3.0/2.0, AspectRatio::R3_2),
-                        (2.21, AspectRatio::R2_21_1), (2.35, AspectRatio::R2_35_1),
-                        (2.39, AspectRatio::R2_39_1),
-                    ].into_iter()
-                        .min_by(|a, b| (a.0 - ratio).abs().total_cmp(&(b.0 - ratio).abs()))
-                        .filter(|(value, _)| (value - ratio).abs() < 0.01)
-                        .map(|(_, a)| a)
-                        .unwrap_or(AspectRatio::Default);
-                }
-                rotation = match m.get_i64("video-rotate") {
-                    Some(90) => Rotation::Deg90,
-                    Some(180) => Rotation::Deg180,
-                    Some(270) => Rotation::Deg270,
-                    _ => Rotation::Deg0,
-                };
-                if let Some(vf) = m.get_string("vf") {
-                    flip_h = vf.contains("hflip");
-                    flip_v = vf.contains("vflip");
-                }
+                hide_subs = m.get_string("sub-visibility")
+                    .as_deref() != Some("yes");
                 loop_ab = m.get_string("ab-loop-a")
                     .is_some_and(|v| v != "no" && !v.is_empty());
-                hide_secondary = m.get_string("secondary-sub-visibility")
+                hide_secondary = m.get_string(
+                    "secondary-sub-visibility")
                     .is_some_and(|v| v != "yes");
                 secondary_idx = m.get_string("secondary-sid")
                     .and_then(|v| v.parse::<i64>().ok())
-                    .and_then(|id| sub_ids.iter().position(|candidate| *candidate == id));
+                    .and_then(|id| sub_ids.iter().position(
+                        |candidate| *candidate == id));
             }
-            // Récents : titre réel ou nom de fichier propre ;
-            // playlist : nom de l'élément. Compteurs dérivés des
-            // libellés pour rester alignés par index.
-            let recent_labels: Vec<Option<String>> = history.borrow().recents.iter()
-                .map(|r| pandia_neuf::menus::media_menu_label(&r.path, Some(&r.title)))
-                .collect();
-            let (playlist_labels, playlist_missing,
-                 playlist_count, current_playlist_index) = {
-                // Entrées grisées revérifiées avant le
-                // menu : sous-menu Liste de lecture à jour.
-                recheck_missing_flags(&mut playlist.borrow_mut());
-                let pl = playlist.borrow();
-                let labels: Vec<Option<String>> = pl.items().iter()
-                    .map(|it| pandia_neuf::menus::media_menu_label(
-                        &it.path.to_string_lossy(), Some(&it.title)))
+            // Récents : titre réel ou nom de fichier
+            // propre ; compteur dérivé des libellés pour
+            // rester aligné par index.
+            let recent_labels: Vec<Option<String>> =
+                history.borrow().recents.iter()
+                    .map(|r| pandia_neuf::menus::media_menu_label(
+                        &r.path, Some(&r.title)))
                     .collect();
-                (labels, pl.missing_flags(), pl.len(),
-                 pl.current_index())
-            };
             let ctx = pandia_neuf::menus::MenuContext {
-                has_media: s_has_media, paused: s_paused, fullscreen: app.window().is_fullscreen(),
-                speed: s_speed, volume: s_volume,
+                has_media: s_has_media,
+                paused: s_paused,
+                fullscreen: app.window().is_fullscreen(),
+                playlist_tab_open: app.get_playlist_open()
+                    && app.get_playlist_tab() == 0,
+                quick_settings_open:
+                    app.get_settings_panel() == 2,
                 mini: music_menu.borrow().is_mini(),
-                pip: music_menu.borrow().is_mini(),
                 music_mode: music_menu.borrow().is_active(),
-                audio_only: s_audio_only,
-                // Ajustement fenêtre-vidéo : même verdict
-                // pur que le panneau rapide et le dispatch
-                // (taille native connue, hors géométries
-                // verrouillées), grisé sinon.
-                fit_window_available: pandia_neuf::layout::fit_available(
-                    fit_context(
-                        &app, &player, s_has_media, s_audio_only,
-                        music_menu.borrow().is_active(),
-                        music_menu.borrow().is_mini(),
-                    ).0,
-                ),
-                muted, loop_file, loop_playlist,
-                deinterlace, hide_subtitles: hide_subs,
-                audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
-                playlist_sidebar: if app.get_playlist_open() {
-                    Some(if app.get_playlist_tab() == 1 {
-                        pandia_neuf::menus::Sidebar::Chapters
-                    } else {
-                        pandia_neuf::menus::Sidebar::Playlist
-                    })
-                } else {
-                    None
-                },
-                settings_sidebar: match (
-                    app.get_settings_panel(), app.get_settings_tab()) {
-                    (3, _) => Some(pandia_neuf::menus::Sidebar::History),
-                    (2, 2) => Some(pandia_neuf::menus::Sidebar::Audio),
-                    (2, 3) => {
-                        Some(pandia_neuf::menus::Sidebar::Subtitles)
-                    }
-                    (2, _) => Some(pandia_neuf::menus::Sidebar::Video),
-                    _ => None,
-                },
+                loop_ab,
                 always_on_top: always_on_top.get(),
-                lock_aspect: aspect_lock_menu.get().is_enabled(),
-                loop_ab, aspect, rotation,
-                flip_horizontal: flip_h, flip_vertical: flip_v,
+                hide_subtitles: hide_subs,
                 hide_secondary_subtitles: hide_secondary,
-                current_secondary_subtitle_track: secondary_idx,
                 recent_count: recent_labels.len(),
-                playlist_count,
-                chapter_count: chapter_labels.len(),
-                video_track_count: vt, audio_track_count: at, subtitle_track_count: st,
-                recent_labels, playlist_labels, playlist_missing,
-                chapter_labels,
-                video_track_labels: video_labels,
-                audio_track_labels: audio_labels,
+                subtitle_track_count: st,
+                recent_labels,
                 subtitle_track_labels: sub_labels,
-                current_video_track: cv, current_audio_track: ca, current_subtitle_track: cs,
-                current_chapter_index: chapter_idx,
-                current_playlist_index,
-                audio_devices, audio_device_selection,
-                // Corbeille : seulement fichier local existant
-                // en cours (revérifié au clic/confirmation).
-                // Exception : chemin trop long pour la
-                // corbeille Windows = entrée cliquable pour
-                // afficher le refus explicite et le remède au
-                // clic, sans jamais ouvrir la confirmation.
-                can_delete_current_file: {
-                    let cur = current_path_menu.borrow().clone();
-                    matches!(
-                        pandia_neuf::trash::eligibility(
-                            s_has_media,
-                            Some(&cur),
-                            pandia_neuf::trash::file_facts(std::path::Path::new(&cur)),
-                        ),
-                        Ok(_)
-                            | Err(pandia_neuf::trash::DeleteRefusal::PathTooLong)
-                    )
-                },
-                libmpv_available,
-                current_favorite: if s_has_media {
-                    let cur = current_path_menu.borrow().clone();
-                    if cur.trim().is_empty() { None } else {
-                        Some(pandia_neuf::panels::path_is_favorite(
-                            &prefs.borrow().playlist_favorites,
-                            std::path::Path::new(&cur)))
-                    }
-                } else { None },
+                current_subtitle_track: cs,
+                current_secondary_subtitle_track: secondary_idx,
                 inspector_open: app.get_inspector_open(),
                 lang_en: app.get_lang_en(),
-                ..Default::default()
             };
             // Bornes des ids dynamiques au moment du dispatch.
             *menu_context.borrow_mut() = ctx.clone();
@@ -21768,8 +21407,9 @@ mod tests {
         // playlist synchronisé, nouvelle fenêtre /
         // Explorateur / corbeille partagés avec
         // l'historique, copier l'adresse pour les flux,
-        // nature de la ligne calculée aux deux
-        // compositions du menu (ouverture + refresh).
+        // nature de la ligne calculée à la composition
+        // du menu (ouverture ; le refresh audio du menu
+        // plat est purgé avec le contexte mort).
         let main = include_str!("main.rs").replace("\r\n", "\n");
         for requis in [
             "RowAction::PlayNext",
@@ -21808,18 +21448,17 @@ mod tests {
         // pour la playlist : les actions sont réelles.
         assert!(!main.contains(concat!("depuis l’historique ", "seulement")),
                 "ancien refus playlist encore présent");
-        // Deux compositions du menu de ligne calculent la
-        // nature flux/local (ouverture + refresh timer).
-        // 2 compositions × (déstructuration + passage).
-        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 4,
-            "nature de ligne aux deux compositions");
-        assert_eq!(main.matches(concat!("browser_ena", "bled,\n")).count(), 2,
-            "navigateur passé aux deux compositions");
-        // État sous-titres capturé passé aux deux
-        // compositions (ouverture + refresh), scan une
-        // seule fois à l'ouverture.
-        assert_eq!(main.matches(concat!("&target.", "subtitles,")).count(), 2,
-            "sous-titres capturés aux deux compositions");
+        // Une composition du menu de ligne calcule la
+        // nature flux/local (ouverture).
+        // 1 composition × (déstructuration + passage).
+        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 2,
+            "nature de ligne à la composition");
+        assert_eq!(main.matches(concat!("browser_ena", "bled,\n")).count(), 1,
+            "navigateur passé à la composition");
+        // État sous-titres capturé passé à la
+        // composition, scan une seule fois à l'ouverture.
+        assert_eq!(main.matches(concat!("&target.", "subtitles,")).count(), 1,
+            "sous-titres capturés à la composition");
         assert_eq!(main.matches(concat!("capture_row_", "subtitles(&identity")).count(), 1,
             "scan des associés à l'ouverture seulement");
     }
@@ -21851,6 +21490,49 @@ mod tests {
         }
         assert!(!main.contains(concat!("canal réseau ", "non branché")),
                 "ancien réglage mort encore présent");
+    }
+
+    #[test]
+    fn contexte_menu_mort_purge_regle1_nami() {
+        // Garde source : le contexte du menu plat ne
+        // porte plus que les champs lus par sa
+        // construction ; les anciennes coches des menus
+        // par familles et le refresh audio du menu sont
+        // purgés, les voisins vivants (pistes de
+        // sous-titres, périphérique aux réglages
+        // rapides, format/rotation des réglages rapides)
+        // restent.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let menus = include_str!("menus.rs").replace("\r\n", "\n");
+        for absent in [
+            concat!("pub speed", ": f64"),
+            concat!("pub audio_", "devices"),
+            concat!("pub can_delete_", "current_file"),
+            concat!("enum Side", "bar"),
+            concat!("enum Aspect", "Ratio"),
+            concat!("enum Rota", "tion"),
+        ] {
+            assert!(!menus.contains(absent),
+                    "contexte menu mort revenu : {absent}");
+        }
+        for absent in [
+            concat!("audio_refresh_", "pending"),
+            concat!("ctx.audio_", "devices"),
+            concat!("chapter_", "labels"),
+            concat!("video_", "labels"),
+        ] {
+            assert!(!main.contains(absent),
+                    "lecture menu morte revenue : {absent}");
+        }
+        for requis in [
+            "subtitle_track_labels: sub_labels",
+            "playlist_tab_open:",
+            "quick_settings_open:",
+            "PlayerEvent::AudioDeviceChanged(_)",
+        ] {
+            assert!(main.contains(requis),
+                    "voisin vivant du menu absent : {requis}");
+        }
     }
 
     #[test]

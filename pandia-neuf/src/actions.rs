@@ -276,7 +276,7 @@ pub fn parse_goto_time(text: &str) -> Option<f64> {
 mod menu_registry_tests {
     use super::*;
     use crate::menus::{
-        build_menus, AspectRatio, Menu, MenuContext, MenuItem, Rotation, Sidebar,
+        build_menus, Menu, MenuContext, MenuItem,
     };
     use std::collections::{HashMap, HashSet};
 
@@ -285,72 +285,28 @@ mod menu_registry_tests {
             has_media: true,
             paused: false,
             fullscreen: true,
-            speed: 1.5,
-            volume: 50.0,
-            muted: true,
-            playlist_sidebar: Some(Sidebar::Playlist),
-            settings_sidebar: Some(Sidebar::Video),
+            playlist_tab_open: true,
+            quick_settings_open: true,
             mini: true,
-            pip: true,
             music_mode: true,
-            audio_only: true,
-            fit_window_available: true,
             loop_ab: true,
-            loop_file: true,
-            loop_playlist: true,
             always_on_top: true,
-            lock_aspect: true,
-            deinterlace: true,
             hide_subtitles: true,
             hide_secondary_subtitles: true,
-            aspect: AspectRatio::R16_9,
-            rotation: Rotation::Deg90,
-            flip_horizontal: true,
-            flip_vertical: true,
-            audio_delay_s: 0.5,
-            subtitle_delay_s: -0.5,
             recent_count: 3,
-            playlist_count: 3,
-            chapter_count: 4,
-            video_track_count: 2,
-            audio_track_count: 2,
             subtitle_track_count: 2,
-            current_playlist_index: Some(1),
-            current_chapter_index: Some(2),
-            current_video_track: Some(0),
-            current_audio_track: Some(1),
             current_subtitle_track: Some(0),
             current_secondary_subtitle_track: Some(1),
             recent_labels: vec![Some("Film récent".into()), None, None],
-            playlist_labels: vec![Some("Épisode 1".into()), None, None],
-            playlist_missing: vec![false, true, false],
-            chapter_labels: vec![Some("Ouverture".into()), None, None, None],
-            video_track_labels: vec![Some("HEVC".into()), None],
-            audio_track_labels: vec![Some("Français".into()), Some("Anglais".into())],
             subtitle_track_labels: vec![Some("Français".into()), None],
-            audio_devices: vec![
-                crate::audio_devices::AudioDevice {
-                    name: "wasapi/{a}".into(),
-                    description: "Haut-parleurs".into(),
-                },
-                crate::audio_devices::AudioDevice {
-                    name: "wasapi/{b}".into(),
-                    description: "Casque USB".into(),
-                },
-            ],
-            audio_device_selection:
-                crate::audio_devices::AudioDeviceSelection::Device(1),
-            can_delete_current_file: true,
-            current_favorite: Some(true),
-            libmpv_available: true,
             inspector_open: true,
             lang_en: false,
         }
     }
 
     /// Contextes inventoriés : sans média, média complet, plein
-    /// écran/pause, extrêmes vitesse/volume/délais, listes à un
-    /// élément, listes longues, panneaux latéraux variés.
+    /// écran/pause, listes à un élément, listes longues,
+    /// panneaux ouverts sans média, vidéo hors musique/mini.
     fn contextes() -> Vec<(&'static str, MenuContext)> {
         let p = plein();
         vec![
@@ -359,27 +315,9 @@ mod menu_registry_tests {
             ("anglais", MenuContext { lang_en: true, ..p.clone() }),
             ("pause_plein_ecran", MenuContext { paused: true, ..p.clone() }),
             (
-                "vitesse_volume_max",
-                MenuContext { speed: 16.0, volume: 130.0, ..p.clone() },
-            ),
-            (
-                "vitesse_volume_min",
-                MenuContext {
-                    speed: 0.25,
-                    volume: 0.0,
-                    audio_delay_s: 0.0,
-                    subtitle_delay_s: 0.0,
-                    ..p.clone()
-                },
-            ),
-            (
                 "un_seul_element",
                 MenuContext {
                     recent_count: 1,
-                    playlist_count: 1,
-                    chapter_count: 1,
-                    video_track_count: 1,
-                    audio_track_count: 1,
                     subtitle_track_count: 1,
                     ..p.clone()
                 },
@@ -388,10 +326,6 @@ mod menu_registry_tests {
                 "listes_longues",
                 MenuContext {
                     recent_count: 10,
-                    playlist_count: 12,
-                    chapter_count: 20,
-                    video_track_count: 3,
-                    audio_track_count: 5,
                     subtitle_track_count: 6,
                     ..p.clone()
                 },
@@ -400,52 +334,26 @@ mod menu_registry_tests {
                 "media_sans_pistes",
                 MenuContext {
                     recent_count: 0,
-                    playlist_count: 1,
-                    chapter_count: 0,
-                    video_track_count: 0,
-                    audio_track_count: 0,
                     subtitle_track_count: 0,
-                    current_playlist_index: Some(0),
-                    current_chapter_index: None,
-                    current_video_track: None,
-                    current_audio_track: None,
                     current_subtitle_track: None,
                     current_secondary_subtitle_track: None,
                     ..p.clone()
                 },
             ),
             (
-                "panneau_audio",
-                MenuContext {
-                    settings_sidebar: Some(Sidebar::Audio),
-                    ..p.clone()
-                },
-            ),
-            (
-                "panneau_sous_titres",
-                MenuContext { settings_sidebar: Some(Sidebar::Subtitles), ..p.clone() },
-            ),
-            // Filtres enregistrés sans média : appliquer et
-            // enregistrer grisés, supprimer (local) actif,
-            // parents cascade ouverts sur la liste réelle.
-            (
-                "filtres_sans_media",
+                "sans_media_panneaux_ouverts",
                 MenuContext { has_media: false, ..p.clone() },
             ),
             // Vidéo hors mode musique/mini/plein écran :
-            // seul contexte où le verrou d'aspect, les
-            // tailles, l'ajustement à la vidéo et le zoom
-            // sont activables (le contexte plein est en
-            // musique+mini+plein écran, entrées grisées).
+            // plein écran et premier plan activables (le
+            // contexte plein est en musique+mini+plein
+            // écran, entrées grisées ou forcées).
             (
-                "video_verrou_aspect",
+                "video_hors_musique_mini",
                 MenuContext {
                     music_mode: false,
-                    audio_only: false,
                     fullscreen: false,
                     mini: false,
-                    pip: false,
-                    lock_aspect: true,
                     ..p
                 },
             ),

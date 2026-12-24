@@ -1703,15 +1703,8 @@ mod tests {
         MenuContext {
             has_media: true,
             paused: false,
-            playlist_count: 3,
-            current_playlist_index: Some(1),
-            chapter_count: 2,
-            video_track_count: 1,
-            audio_track_count: 2,
             subtitle_track_count: 2,
-            current_audio_track: Some(0),
             current_subtitle_track: Some(1),
-            libmpv_available: true,
             ..MenuContext::default()
         }
     }
@@ -1783,9 +1776,7 @@ mod tests {
             (
                 "sans_piste",
                 MenuContext {
-                    audio_track_count: 0,
                     subtitle_track_count: 0,
-                    playlist_count: 1,
                     ..plein
                 },
             ),

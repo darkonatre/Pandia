@@ -5990,8 +5990,10 @@ fn window_logical_w(app: &App) -> f32 {
 
 /// État des deux sidebars simultanées lu sur l'interface
 /// (modèle pur `layout::DualPanels`) : emplacement
-/// Playlist/Chapitres (1), emplacement famille Réglages
-/// (2 rapides, 3 historique), focus clavier.
+/// Playlist/Chapitres/Historique (1, onglets façon
+/// Nami), emplacement réglages rapides (2), focus
+/// clavier. L'ancien panneau historique séparé (3),
+/// inouvrable, est purgé.
 fn dual_panels(app: &App) -> pandia_neuf::layout::DualPanels {
     pandia_neuf::layout::DualPanels {
         playlist_open: app.get_playlist_open(),
@@ -6016,7 +6018,7 @@ fn open_panel(app: &App, panel: i32, tab: i32) {
     apply_dual_panels(app, dual_panels(app).open(panel));
     match panel {
         1 => app.set_playlist_tab(tab),
-        2 | 3 => app.set_settings_tab(tab),
+        2 => app.set_settings_tab(tab),
         _ => {}
     }
 }
@@ -6049,10 +6051,18 @@ fn focused_panel(app: &App) -> (i32, i32) {
     let focus = app.get_panel_focus();
     let tab = match focus {
         1 => app.get_playlist_tab(),
-        2 | 3 => app.get_settings_tab(),
+        2 => app.get_settings_tab(),
         _ => 0,
     };
     (focus, tab)
+}
+
+/// Onglet Historique de la sidebar
+/// playlist/chapitres/historique affiché (façon Nami) :
+/// seule surface sidebar de l'historique, la fenêtre
+/// séparée Ctrl+H restant distincte.
+fn history_sidebar_open(app: &App) -> bool {
+    app.get_playlist_open() && app.get_playlist_tab() == 2
 }
 
 /// Emplacements géométriques des sidebars ouvertes pour
@@ -9786,7 +9796,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // soit le chemin de fermeture) ou que le délai de
             // confirmation est écoulé, libellé réaffiché.
             if app.get_history_clear_armed()
-                && ((app.get_settings_panel() != 3
+                && ((!history_sidebar_open(&app)
                         && !history_window_open_timer.get())
                     || history_clear_timer
                         .get()
@@ -11099,7 +11109,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // « Tout effacer » ne survit ni à la fermeture ni
             // au changement de panneau, fenêtre historique
             // fermée comprise.
-            if panels.settings_panel != 3
+            if !(panels.playlist_open && app.get_playlist_tab() == 2)
                 && !history_window_open.get() {
                 disarm_history_clear(&app, &history_clear_confirm);
             }
@@ -11535,7 +11545,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 |panel: i32, tab: i32| -> (&str, Vec<String>, Vec<PanelRow>) {
                     match panel {
                 1 => {
-                    if tab == 1 {
+                    if tab == 2 {
+                        // Onglet Historique façon Nami, même
+                        // sidebar que playlist et chapitres :
+                        // lignes groupées déjà composées,
+                        // carte playlist vidée pour qu'aucun
+                        // callback périmé ne remappe dessus.
+                        playlist_row_map.borrow_mut().clear();
+                        (if app.get_lang_en() { "Playlist, chapters and history" } else { "Playlist, chapitres et historique" }, vec!["Playlist".into(),
+                              if app.get_lang_en() { "Chapters".into() } else { "Chapitres".into() },
+                              if app.get_lang_en() { "History".into() } else { "Historique".into() }],
+                         history_panel_items.clone())
+                    } else if tab == 1 {
                         // Onglet Chapitres : aucune ligne
                         // playlist affichée, carte vidée
                         // pour qu'aucun callback périmé ne
@@ -11557,7 +11578,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         if let Some(list) = list {
                             *chapters.borrow_mut() = Chapters::new(list);
                         }
-                        ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
+                        (if app.get_lang_en() { "Playlist, chapters and history" } else { "Playlist, chapitres et historique" }, vec!["Playlist".into(),
+                              if app.get_lang_en() { "Chapters".into() } else { "Chapitres".into() },
+                              if app.get_lang_en() { "History".into() } else { "Historique".into() }],
                          chapters.borrow().chapters().iter().enumerate().map(|(i,c)| {
                              let at = pandia_neuf::fmt_time(c.start_secs);
                              panel_action(
@@ -11605,7 +11628,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 visible_rank += 1;
                             }
                         }
-                        ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
+                        (if app.get_lang_en() { "Playlist, chapters and history" } else { "Playlist, chapitres et historique" }, vec!["Playlist".into(),
+                              if app.get_lang_en() { "Chapters".into() } else { "Chapitres".into() },
+                              if app.get_lang_en() { "History".into() } else { "Historique".into() }],
                          display_rows.iter().enumerate().map(|(display, i)| {
                              let i = *i;
                              let it = &pl.items()[i];
@@ -12216,8 +12241,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                               "Audio".into(), "Sous-titres".into()]
                      }, items)
                 }
-                        3 => ("Historique", vec![],
-                              history_panel_items.clone()),
                         _ => ("", vec![], vec![]),
                     }
                 };
@@ -12359,7 +12382,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             // Actions historique seulement sur son panneau :
             // retrait au survol et pied « Tout effacer ».
-            app.set_history_mode(panels.settings_panel == 3);
+            app.set_history_mode(
+                panels.playlist_open && app.get_playlist_tab() == 2);
         })
     };
     // Ouverture de la fenêtre historique séparée façon
@@ -13727,7 +13751,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 match panel {
                     1 => app.set_playlist_tab(i),
-                    2 | 3 => app.set_settings_tab(i),
+                    2 => app.set_settings_tab(i),
                     _ => {}
                 }
             }
@@ -14650,7 +14674,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let Some(app) = weak.upgrade() else { return };
             // Callback périmé après fermeture/changement de
             // panneau : aucune action hors de l'Historique.
-            if app.get_settings_panel() != 3
+            if !history_sidebar_open(&app)
                 && !history_window_open.get()
             {
                 return;
@@ -14674,7 +14698,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // retirer une autre ligne ne la déplace pas.
             // Sauvegarde en échec = entrée restaurée et
             // sélection toujours là, aucun voisin inventé.
-            let was_selected = app.get_settings_panel() == 3
+            let was_selected = history_sidebar_open(&app)
                 && history_sidebar_selection.borrow().display_row(
                     &history.borrow().recents,
                     &history_row_map.borrow(),
@@ -14726,7 +14750,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.on_history_clear(move || {
             use pandia_neuf::history::ClearPress;
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3
+            if !history_sidebar_open(&app)
                 && !history_window_open.get()
             {
                 disarm_history_clear(&app, &history_clear_confirm);
@@ -14852,7 +14876,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_query_changed(move |query| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3
+            if !history_sidebar_open(&app)
                 && !history_window_open.get()
             {
                 return;
@@ -14870,7 +14894,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_searches = history_searches.clone();
         app.on_history_record_search(move |query| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3 { return; }
+            if !history_sidebar_open(&app) { return; }
             let backup = history_searches.borrow().clone();
             if !history_searches.borrow_mut().add(query.as_str()) { return; }
             let snapshot = history_searches.borrow().clone();
@@ -14889,7 +14913,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_searches = history_searches.clone();
         app.on_history_clear_recent_searches(move || {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3 { return; }
+            if !history_sidebar_open(&app) { return; }
             let backup = history_searches.borrow().clone();
             if history_searches.borrow_mut().clear() == 0 { return; }
             let snapshot = history_searches.borrow().clone();
@@ -14915,7 +14939,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_expand_all(move |expand| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3
+            if !history_sidebar_open(&app)
                 && !history_window_open.get()
             {
                 return;
@@ -14972,7 +14996,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_window_open = history_window_open.clone();
         app.on_history_grouping(move |folder| {
             let Some(app) = weak.upgrade() else { return };
-            if app.get_settings_panel() != 3
+            if !history_sidebar_open(&app)
                 && !history_window_open.get()
             {
                 return;
@@ -15688,7 +15712,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
-                (1, _) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
+                (1, 1) => { let chapter=chapters.borrow().chapters().get(idx).cloned(); if let Some(c)=chapter {
                                 if let Some(m)=player.borrow().as_ref() { m.command(&["seek", &format!("{}", c.start_secs), "absolute"]); } } }
                 // Panneau Layout IINA : 1 compact, 2
                 // bord-à-bord, 3/4/5 verre OSC/OSD/sidebar,
@@ -15856,7 +15880,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }.into());
                             }
                             if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } }
-                (3, _) => { // Ouvrir une ligne désarme un
+                (1, 2) => { // Ouvrir une ligne désarme un
                             // « Tout effacer » en attente.
                             // Ligne affichée → entrée réelle ;
                             // en-tête de groupe = replier/déplier
@@ -17659,7 +17683,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Lire/Ouvrir : même geste que le clic gauche
                 // sur la ligne.
                 (RowKind::History, RowAction::Play) => {
-                    app.invoke_panel_item(3, history_row)
+                    app.invoke_panel_item(1, history_row)
                 }
                 (_, RowAction::Play) => app.invoke_panel_item(1, playlist_row),
                 (RowKind::Playlist, RowAction::PlayNext) => {
@@ -18590,7 +18614,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         pandia_neuf::context_menu::KeyboardContextTarget::Playlist(_) =>
                             geometry.playlist_x,
                         pandia_neuf::context_menu::KeyboardContextTarget::History(_) =>
-                            geometry.settings_x,
+                            geometry.playlist_x,
                         _ => 0.0,
                     };
                     let (x, y) =
@@ -18710,8 +18734,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // sélectionnent. Maj/Ctrl/Alt+flèches gardent
             // leurs raccourcis de lecture, modale ouverte
             // = rien ne traverse.
-            if app.get_panel_focus() == 3
-                && app.get_settings_panel() == 3
+            if app.get_panel_focus() == 1
+                && history_sidebar_open(&app)
                 && app.get_history_mode()
                 && !menu_was_open && !ctrl && !alt && !shift
                 && !app.get_url_open()
@@ -18776,7 +18800,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             &history_row_map_key.borrow(),
                         );
                     if let Some(row) = row {
-                        app.invoke_panel_item(3, row as i32);
+                        app.invoke_panel_item(1, row as i32);
                         return true;
                     }
                 }
@@ -19935,7 +19959,7 @@ mod tests {
             "2 => {\n                    let q = quick",
             ".borrow();")).expect("panneau 2");
         let fin = main[debut..].find(concat!(
-            "3 => (\"Histor", "ique\""))
+            "_ => (\"\", vec![], vec![])"))
             .expect("fin panneau 2") + debut;
         let panneau = &main[debut..fin];
         for paire in [
@@ -21493,6 +21517,39 @@ mod tests {
     }
 
     #[test]
+    fn sidebar_historique_onglet_nami() {
+        // Règle n°1 : chez Nami, Playlist/Chapters/History
+        // sont trois onglets de la même sidebar liste.
+        // L'ancien panneau historique séparé inouvrable
+        // (3) est purgé, l'onglet 2 branche le moteur
+        // historique existant, la fenêtre Ctrl+H reste.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for present in [
+            "fn history_sidebar_open(app: &App) -> bool",
+            "app.get_playlist_open() && app.get_playlist_tab() == 2",
+            "(1, 2) => { // Ouvrir une ligne désarme un",
+            "history-mode: root.playlist-open && root.playlist-tab == 2;",
+            "history-remove(i) => { root.history-remove(i); }",
+        ] {
+            assert!(main.contains(present)
+                || ui.contains(present),
+                "onglet historique absent : {present}");
+        }
+        for absent in [
+            concat!("settings_panel", " == ", "3"),
+            concat!("settings-panel", " == ", "3"),
+            concat!("panel-id", " == ", "3"),
+            concat!("invoke_panel_item", "(3"),
+        ] {
+            assert!(!main.contains(absent)
+                && !ui.contains(absent),
+                "ancien panneau historique revenu : {absent}");
+        }
+    }
+
+    #[test]
     fn contexte_menu_mort_purge_regle1_nami() {
         // Garde source : le contexte du menu plat ne
         // porte plus que les champs lus par sa
@@ -21532,6 +21589,46 @@ mod tests {
         ] {
             assert!(main.contains(requis),
                     "voisin vivant du menu absent : {requis}");
+        }
+    }
+
+    #[test]
+    fn rafraichissement_navigation_menu_purge_regle1_nami() {
+        // Garde source : le moteur générique de
+        // rafraîchissement de navigation de menu, sans
+        // appelant de production (tests seulement), est
+        // purgé avec sa restauration de sélection, le
+        // parent de niveau et la clé stable des éléments ;
+        // les voisins vivants (ouverture menu plat, clic
+        // droit, ligne, chemin du titre, clavier) restent.
+        let nav = include_str!("menu_nav.rs")
+            .replace("\r\n", "\n");
+        let menus = include_str!("menus.rs")
+            .replace("\r\n", "\n");
+        let ctx = include_str!("context_menu.rs")
+            .replace("\r\n", "\n");
+        for absent in [
+            concat!("refresh", "_menus"),
+            concat!("restore", "_selection"),
+            concat!("parent", "_id"),
+            concat!("stable", "_key"),
+        ] {
+            assert!(!nav.contains(absent)
+                && !menus.contains(absent)
+                && !ctx.contains(absent),
+                "rafraîchissement menu mort revenu : {absent}");
+        }
+        for requis in [
+            "pub fn open(menus: Vec<Menu>, family: usize)",
+            "pub fn open_context(",
+            "pub fn open_row_context(",
+            "pub fn open_title_context(",
+            "pub fn handle_key(",
+            "pub fn hover_visible(",
+            "pub fn click_visible(",
+        ] {
+            assert!(nav.contains(requis),
+                    "voisin vivant navigation menu absent : {requis}");
         }
     }
 

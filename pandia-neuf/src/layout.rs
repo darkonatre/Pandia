@@ -1126,7 +1126,7 @@ impl DualPanels {
     pub fn is_open(self, panel: i32) -> bool {
         match panel {
             1 => self.playlist_open,
-            2 | 3 => self.settings_panel == panel,
+            2 => self.settings_panel == panel,
             _ => false,
         }
     }
@@ -1136,7 +1136,7 @@ impl DualPanels {
     pub fn open(mut self, panel: i32) -> Self {
         match panel {
             1 => self.playlist_open = true,
-            2 | 3 => self.settings_panel = panel,
+            2 => self.settings_panel = panel,
             _ => return self,
         }
         self.focus = panel;
@@ -1156,7 +1156,7 @@ impl DualPanels {
     pub fn close(mut self, panel: i32) -> Self {
         match panel {
             1 => self.playlist_open = false,
-            2 | 3 => {
+            2 => {
                 if self.settings_panel == panel {
                     self.settings_panel = 0;
                 }
@@ -2389,14 +2389,16 @@ mod tests {
         let p = p.open(1).open(2);
         assert!(p.is_open(1) && p.is_open(2));
         assert_eq!(p.focus, 2);
-        // Historique remplace les rapides dans leur
-        // emplacement, playlist intacte.
-        let p = p.open(3);
-        assert!(p.is_open(1) && p.is_open(3) && !p.is_open(2));
+        // L'ancien panneau historique (3) n'existe plus :
+        // l'historique est un onglet de la sidebar
+        // playlist/chapitres façon Nami, ouvrir 3 est
+        // ignoré sans état inventé.
+        assert_eq!(p.open(3), p);
+        assert!(!p.is_open(3));
         // Échap ferme le focalisé seul, focus rendu à
         // l'autre ; second Échap ferme le dernier.
         let p = p.escape().unwrap();
-        assert!(p.is_open(1) && !p.is_open(3));
+        assert!(p.is_open(1) && !p.is_open(2));
         assert_eq!(p.focus, 1);
         let p = p.escape().unwrap();
         assert!(!p.any_open() && p.focus == 0);

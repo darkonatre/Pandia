@@ -1352,7 +1352,7 @@ component SidebarPanel inherits Rectangle {
         root.playlist-drag-from = -1;
         root.playlist-drag-target = -1;
         if (root.open) {
-            if (root.panel-id == 3 && root.history-mode
+            if (root.history-mode
                     && root.history-selected-row >= 0) {
                 panel-flick.scroll-to(
                     { x: 0px,
@@ -1384,7 +1384,7 @@ component SidebarPanel inherits Rectangle {
     // Sélection clavier historique toujours visible :
     // défilement minimal instantané, comme les menus natifs.
     changed history-selected-row => {
-        if (root.open && root.panel-id == 3 && root.history-mode
+        if (root.open && root.history-mode
                 && root.history-selected-row >= 0) {
             let top = root.history-selected-row
                 * root.effective-row-pitch;
@@ -3019,13 +3019,13 @@ component SidebarPanel inherits Rectangle {
                                 ? "Remove from history: "
                                 : "Retirer de l’historique : ")
                                 + item.accessible-label;
-                            accessible-enabled: root.open && root.panel-id == 3 && root.history-mode;
+                            accessible-enabled: root.open && root.history-mode;
                             accessible-action-default => {
-                                if (root.panel-id == 3 && root.history-mode) {
+                                if (root.history-mode) {
                                     root.history-remove(i);
                                 }
                             }
-                            enabled: root.open && root.panel-id == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);
+                            enabled: root.open && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);
                             pointer-event(event) => {
                                 if (event.kind == PointerEventKind.down
                                     && event.button == PointerEventButton.right
@@ -4168,7 +4168,7 @@ export component App inherits Window {
         : root.osc-tip-kind == "play" ? (root.paused ? (root.lang-en ? "Play" : "Lecture") : "Pause")
         : root.osc-tip-kind == "next" ? (root.lang-en ? "Next" : "Suivant")
         : root.osc-tip-kind == "mute" ? (root.muted ? (root.lang-en ? "Volume (muted)" : "Volume (muet)") : "Volume")
-        : root.osc-tip-kind == "playlist" ? (root.lang-en ? "Playlist and chapters" : "Playlist et chapitres")
+        : root.osc-tip-kind == "playlist" ? (root.lang-en ? "Playlist, chapters and history" : "Playlist, chapitres et historique")
         : root.osc-tip-kind == "cover" ? (root.music-cover-hidden ? (root.lang-en ? "Show artwork" : "Afficher la pochette") : (root.lang-en ? "Hide artwork" : "Masquer la pochette"))
         : root.osc-tip-kind == "back-main" ? (root.lang-en ? "Back to main window" : "Retour à la fenêtre principale")
         : root.osc-tip-kind == "duration" ? (root.lang-en ? "Total duration / remaining time" : "Durée totale / temps restant")
@@ -6093,7 +6093,7 @@ export component App inherits Window {
                         if (self.pressed) { root.osc-tip-hide(); }
                     }
                     accessible-role: button;
-                    accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
+                    accessible-label: root.lang-en ? "Playlist, chapters and history" : "Playlist, chapitres et historique";
                     accessible-expandable: true;
                     accessible-expanded: root.playlist-open;
                     accessible-enabled: root.has-media && root.music-mode;
@@ -6810,7 +6810,7 @@ export component App inherits Window {
                         if (self.pressed) { root.osc-tip-hide(); }
                     }
                     accessible-role: button;
-                    accessible-label: root.lang-en ? "Playlist and chapters" : "Playlist et chapitres";
+                    accessible-label: root.lang-en ? "Playlist, chapters and history" : "Playlist, chapitres et historique";
                     accessible-expandable: true;
                     accessible-expanded: root.playlist-open;
                     accessible-enabled: root.has-media && root.osc-shown && root.osc-tools-shown;
@@ -7384,6 +7384,16 @@ export component App inherits Window {
             ? (root.compact-interface ? 6px : 8px)
             : (root.compact-interface ? 6px : 10px);
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
+        history-mode: root.playlist-open && root.playlist-tab == 2;
+        history-clear-armed: root.history-clear-armed;
+        history-query <=> root.history-query;
+        history-count: root.history-count;
+        history-group-folder: root.history-group-folder;
+        history-selected-row: root.history-selected-row;
+        history-recent-searches: root.history-recent-searches;
+        history-search-results: root.history-search-results;
+        history-search-results-accessible:
+            root.history-search-results-accessible;
         playlist-favorites-only: root.playlist-favorites-only;
         playlist-favorites-count: root.playlist-favorites-count;
         playlist-favorites-accessible: root.playlist-favorites-accessible;
@@ -7441,6 +7451,13 @@ export component App inherits Window {
         playlist-clear-recent-searches => {
             root.playlist-clear-recent-searches();
         }
+        history-remove(i) => { root.history-remove(i); }
+        history-clear => { root.history-clear(); }
+        history-query-changed(q) => { root.history-query-changed(q); }
+        history-record-search(q) => { root.history-record-search(q); }
+        history-clear-recent-searches => { root.history-clear-recent-searches(); }
+        history-expand-all(e) => { root.history-expand-all(e); }
+        history-grouping(g) => { root.history-grouping(g); }
         row-context-menu(i, x, y) => {
             root.panel-focus = 1; root.row-context-menu(i, x, y);
         }
@@ -7505,16 +7522,6 @@ export component App inherits Window {
         panel-pad-x: root.compact-interface ? 12px : 16px;
         panel-pad-y: root.compact-interface ? 10px : 14px;
         panel-layout-spacing: root.compact-interface ? 6px : 10px;
-        history-mode: root.settings-panel == 3;
-        history-clear-armed: root.history-clear-armed;
-        history-query <=> root.history-query;
-        history-count: root.history-count;
-        history-group-folder: root.history-group-folder;
-        history-selected-row: root.history-selected-row;
-        history-recent-searches: root.history-recent-searches;
-        history-search-results: root.history-search-results;
-        history-search-results-accessible:
-            root.history-search-results-accessible;
         panel-item(i) => {
             root.panel-focus = root.settings-panel;
             root.panel-item(root.settings-panel, i);
@@ -7545,13 +7552,6 @@ export component App inherits Window {
         sidebar-drag-cancelled => { root.sidebar-drag-cancelled(2); }
         sidebar-reset => { root.sidebar-reset(2); }
         sidebar-set-width(w) => { root.sidebar-set-width(2, w); }
-        history-remove(i) => { root.history-remove(i); }
-        history-clear => { root.history-clear(); }
-        history-query-changed(q) => { root.history-query-changed(q); }
-        history-record-search(q) => { root.history-record-search(q); }
-        history-clear-recent-searches => { root.history-clear-recent-searches(); }
-        history-expand-all(e) => { root.history-expand-all(e); }
-        history-grouping(g) => { root.history-grouping(g); }
         row-context-menu(i, x, y) => {
             root.panel-focus = root.settings-panel;
             root.row-context-menu(i, x, y);

@@ -1600,8 +1600,8 @@ mod tests {
     #[test]
     fn ui_historique_gate_sans_overlay_invisible() {
         // Garde source : le mode historique est gaté sur le
-        // panneau 3 côté Rust, et chaque zone cliquable
-        // historique exige panneau 3 + mode dans l'UI :
+        // onglet Historique côté Rust, et chaque zone cliquable
+        // historique exige le mode historique dans l'UI :
         // fermé ou autre panneau, rien d'invisible n'avale
         // les clics (leçon overlay invisible du delogo).
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
@@ -1612,7 +1612,7 @@ mod tests {
         assert!(ui.contains("callback history-clear();"));
         assert!(ui.contains("if root.history-mode && !item.header: Rectangle {"));
         assert!(ui.contains(
-            "enabled: root.open && root.panel-id == 3 && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
+            "enabled: root.open && root.history-mode && (pi-touch.has-hover || hist-rm-touch.has-hover);"
         ));
         assert!(ui.contains("clicked => { root.history-remove(i); }"));
         // Règle n°1 stricte : aucun pied ni recherche
@@ -1628,10 +1628,10 @@ mod tests {
                 "fonction sidebar sans équivalent revenue : {absent}");
         }
         // Côté Rust : mode posé depuis le panneau réel,
-        // callbacks refusés hors panneau 3, désarmement à
+        // callbacks refusés hors onglet Historique, désarmement à
         // la fermeture/changement de panneau.
-        assert!(main.contains("app.set_history_mode(panels.settings_panel == 3);"));
-        assert!(main.contains("if app.get_settings_panel() != 3"));
+        assert!(main.contains("panels.playlist_open && app.get_playlist_tab() == 2"));
+        assert!(main.contains("if !history_sidebar_open(&app)"));
         assert!(main.contains("!history_window_open.get()"));
         assert!(main.contains("history_clear_confirm.get().disarm()")
             || main.contains("confirm.disarm()"));
@@ -1644,9 +1644,9 @@ mod tests {
         // Sélection clavier sidebar : ligne monochrome,
         // Narrator sélectionnée (en-têtes jamais), ligne
         // publiée par Rust et défilement instantané ;
-        // clavier gaté panneau 3 + mode, Entrée/Suppr par
-        // les callbacks du clic (panneau inouvrable
-        // depuis la purge du bras menu, moteur gardé).
+        // clavier gaté onglet Historique + mode, Entrée/Suppr par
+        // les callbacks du clic (onglet façon Nami
+        // dans la sidebar playlist/chapitres).
         assert!(ui.contains(
             "in-out property <int> history-selected-row: -1;"));
         assert!(ui.contains(
@@ -1660,8 +1660,8 @@ mod tests {
         assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));
         assert!(main.contains(
-            "app.get_panel_focus() == 3"));
-        assert!(main.contains("app.invoke_panel_item(3, row as i32)"));
+            "app.get_panel_focus() == 1"));
+        assert!(main.contains("app.invoke_panel_item(1, row as i32)"));
         assert!(main.contains(
             "app.invoke_history_remove(row as i32)"));
         // Bras menu panneau historique purgé (absent de

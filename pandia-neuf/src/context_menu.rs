@@ -74,7 +74,7 @@ impl RowKind {
     pub fn for_panel(panel: i32, tab: i32) -> Option<Self> {
         match (panel, tab) {
             (1, 0) => Some(Self::Playlist),
-            (3, _) => Some(Self::History),
+            (1, 2) => Some(Self::History),
             _ => None,
         }
     }
@@ -268,7 +268,9 @@ impl RowTarget {
             RowKind::Playlist => {
                 panels.playlist_open && playlist_tab == 0
             }
-            RowKind::History => panels.settings_panel == 3,
+            RowKind::History => {
+                panels.playlist_open && playlist_tab == 2
+            }
         })
             && current == self.snapshot.as_slice()
             && current.get(self.index).map(String::as_str)
@@ -467,7 +469,6 @@ fn row_item(
 ) -> MenuItem {
     MenuItem {
         id: action.id(),
-        stable_key: None,
         label: label.to_string(),
         shortcut: None,
         enabled,
@@ -685,16 +686,12 @@ pub fn playlist_row_menu_lang(
                     .rsplit(['/', '\\'])
                     .next()
                     .unwrap_or(path.as_str());
-                let mut item = row_item(
+                row_item(
                     RowAction::AssociatedSubtitle(n),
                     label,
                     true,
                     Some(subtitles.is_memorized(path)),
-                );
-                // Clé stable = chemin : la sélection du
-                // refresh suit le fichier, pas le rang.
-                item.stable_key = Some(path.clone());
-                item
+                )
             })
             .collect();
     }
@@ -977,7 +974,7 @@ pub fn keyboard_context_target(
             .or(playlist_current)
             .map(KeyboardContextTarget::Playlist);
     }
-    if panel == 3 {
+    if panel == 1 && tab == 2 {
         return history_selected_row
             .map(KeyboardContextTarget::History);
     }
@@ -1034,7 +1031,6 @@ pub fn keyboard_context_anchor(
 fn separator(index: usize) -> MenuItem {
     MenuItem {
         id: format!("contexte.sep.{index}"),
-        stable_key: None,
         label: String::new(),
         shortcut: None,
         enabled: false,
@@ -1563,11 +1559,9 @@ fn title_item(
     enabled: bool,
     checked: Option<bool>,
     shortcut: Option<&str>,
-    stable_key: Option<String>,
 ) -> MenuItem {
     MenuItem {
         id: action.id(),
-        stable_key,
         label,
         shortcut: shortcut.map(str::to_string),
         enabled,
@@ -1605,14 +1599,12 @@ pub fn title_path_menu_lang(
                     true,
                     Some(true),
                     Some(tr("Explorateur", "Explorer")),
-                    Some(entry.target.clone()),
                 ),
                 TitlePathKind::Stream => title_item(
                     TitlePathAction::Info,
                     entry.label.clone(),
                     false,
                     Some(true),
-                    None,
                     None,
                 ),
             },
@@ -1632,7 +1624,6 @@ pub fn title_path_menu_lang(
                         TitlePathKind::Local => tr("Dossier", "Folder"),
                         TitlePathKind::Stream => tr("Navigateur", "Browser"),
                     }),
-                    Some(entry.target.clone()),
                 )
             }
             TitlePathEntryKind::Ellipsis => title_item(
@@ -1641,14 +1632,12 @@ pub fn title_path_menu_lang(
                 false,
                 None,
                 None,
-                None,
             ),
         };
         items.push(item);
     }
     items.push(MenuItem {
         id: "contexte.titre.sep.1".into(),
-        stable_key: None,
         label: String::new(),
         shortcut: None,
         enabled: false,
@@ -1666,7 +1655,6 @@ pub fn title_path_menu_lang(
         true,
         None,
         None,
-        None,
     ));
     if target.kind == TitlePathKind::Stream {
         items.push(title_item(
@@ -1675,14 +1663,12 @@ pub fn title_path_menu_lang(
             target.browser_enabled,
             None,
             None,
-            None,
         ));
     }
     items.push(title_item(
         TitlePathAction::NewWindow,
         tr("Ouvrir dans une nouvelle fenêtre", "Open in New Window").into(),
         true,
-        None,
         None,
         None,
     ));
@@ -2292,7 +2278,7 @@ mod tests {
             Some(RowKind::Playlist)
         );
         assert_eq!(
-            should_open_row_context(3, 0, false),
+            should_open_row_context(1, 2, false),
             Some(RowKind::History)
         );
         // Chapitres, réglages rapides, Réglages, fermé : rien.
@@ -2301,7 +2287,7 @@ mod tests {
         }
         // Modale ouverte : le clic droit ne traverse pas.
         assert_eq!(should_open_row_context(1, 0, true), None);
-        assert_eq!(should_open_row_context(3, 0, true), None);
+        assert_eq!(should_open_row_context(1, 2, true), None);
         // Cible revérifiée à l'action : même panneau, même
         // identité à l'indice, sinon refus (liste bougée
         // menu ouvert, panneau changé, indice sorti).
@@ -2331,7 +2317,7 @@ mod tests {
         bougee.swap(0, 2);
         assert!(!cible.still_valid(dual(true, 0, 1), 0, &bougee));
         assert!(!cible.still_valid(dual(true, 0, 1), 0, &liste[..2]));
-        assert!(!cible.still_valid(dual(false, 3, 3), 0, &liste));
+        assert!(!cible.still_valid(dual(false, 2, 2), 0, &liste));
         assert!(!cible.still_valid(dual(true, 0, 1), 1, &liste));
         // Doublons du même chemin : un déplacement entre
         // occurrences change l'empreinte dès qu'un autre
@@ -2360,11 +2346,12 @@ mod tests {
             snapshot: liste.clone(),
             subtitles: RowSubtitles::default(),
         };
-        assert!(histo.still_valid(dual(false, 3, 3), 0, &liste));
+        assert!(histo.still_valid(dual(true, 0, 1), 2, &liste));
         // Playlist ouverte à côté, historique focalisé ou
         // non : valide tant que l'historique est ouvert.
-        assert!(histo.still_valid(dual(true, 3, 1), 0, &liste));
+        assert!(histo.still_valid(dual(true, 2, 2), 2, &liste));
         assert!(!histo.still_valid(dual(true, 0, 1), 0, &liste));
+        assert!(!histo.still_valid(dual(false, 0, 0), 2, &liste));
         // État vide sans média, panneau fermé : Maj+F10
         // vise la surface du lecteur, même liste plate
         // que le bouton « Menu ».
@@ -2387,19 +2374,19 @@ mod tests {
         // périmée ne fuit pas dans l'historique.
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, false, Some(3), None, Some(4)),
+                true, 1, 2, false, Some(3), None, Some(4)),
             Some(KeyboardContextTarget::History(4)));
         assert_eq!(
             keyboard_context_target(
-                false, 3, 0, false, None, None, Some(1)),
+                false, 1, 2, false, None, None, Some(1)),
             Some(KeyboardContextTarget::History(1)));
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, false, Some(3), None, None),
+                true, 1, 2, false, Some(3), None, None),
             None);
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, true, None, None, Some(1)),
+                true, 1, 2, true, None, None, Some(1)),
             None);
         assert_eq!(
             keyboard_context_target(

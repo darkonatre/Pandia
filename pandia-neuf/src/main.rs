@@ -20985,6 +20985,36 @@ mod tests {
     }
 
     #[test]
+    fn enum_action_morte_purgee_regle1_nami() {
+        // Ancienne énumération d'actions purgée (règle
+        // n°1, code mort) : aucun appelant hors ses
+        // propres tests sur aucune surface (menu plat,
+        // clic droit, raccourcis directs et
+        // personnalisables, réglages rapides, OSC, menus
+        // de ligne, SMTC/barre des tâches/touches média,
+        // CLI), libellés/grisés/coches dupliquant le
+        // registre d'identifiants vivant, aucune
+        // sérialisation ni clé persistée. Voisins vivants
+        // gardés : registre classify_menu_id et dispatch
+        // égal au registre, état du lecteur et modes,
+        // analyse « Aller à » du même module.
+        let actions = include_str!("actions.rs");
+        let prod = actions.split("\nmod menu_registry_tests {")
+            .next().unwrap_or("");
+        for absent in [concat!("pub enum ", "Action {"),
+                       concat!("label", "_fr"),
+                       concat!("Action::", "ALL")] {
+            assert!(!prod.contains(absent),
+                    "énumération morte orpheline : {absent}");
+        }
+        for requis in ["classify_menu_id", "MENU_BRANCHEES",
+                       "DISPATCH_HORS_MENU", "parse_goto_time"] {
+            assert!(prod.contains(requis),
+                    "voisin vivant absent : {requis}");
+        }
+    }
+
+    #[test]
     fn arret_effacement_playlist_purge_regle1_nami() {
         // Arrêter en effaçant la playlist absent de Nami,
         // purgé (règle n°1) : l'effacement total de la

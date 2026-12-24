@@ -59,8 +59,8 @@ pub const RESIZE_BORDER: f32 = 8.0;
 /// la réserve épingle + boutons.
 pub const RESIZE_BORDER_TOP: f32 = 5.0;
 /// Seuil de glisser de la barre : en dessous, le clic
-/// garde son sens existant (menu chemin du titre,
-/// pause, famille de menus) ; au-dessus, la fenêtre
+/// garde son sens existant (pause, famille de menus) ;
+/// au-dessus, la fenêtre
 /// suit le pointeur en boucle native Windows.
 pub const DRAG_THRESHOLD: f32 = 5.0;
 

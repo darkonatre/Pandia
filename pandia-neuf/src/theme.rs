@@ -998,7 +998,7 @@ mod tests {
         assert!(!ui.contains("if root.text-edit-open: Rectangle"), "modale édition créée/détruite");
         // Zone titre active et overlay OSC masqué aligné vidéo
         // (double-clic plein écran + molette volume) ; la
-        // zone panda/titre du menu chemin garde la molette
+        // zone titre garde la molette
         // volume, son double-clic conditionnel ne compte pas
         // dans les trois gestes directs.
         assert_eq!(ui.matches("double-clicked => { root.video-double-click(); }").count(), 3);

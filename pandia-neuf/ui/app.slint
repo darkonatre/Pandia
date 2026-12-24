@@ -3732,9 +3732,6 @@ export component App inherits Window {
     // second clic droit ouvre l'autre ligne), sur la vidéo
     // = menu vidéo si un média joue, sinon fermer.
     in-out property <bool> menu-row-context: false;
-    // Menu chemin du titre (context_menu.rs) : le bouton
-    // panda/titre fin se dit déplié tant qu'il est ouvert.
-    in-out property <bool> menu-title-context: false;
     // Visibilité retardée des panneaux de menu, comme les
     // modales : fondu de sortie sans jamais avaler un clic
     // une fois fermé (enabled déjà coupé, visible ensuite).
@@ -3863,7 +3860,7 @@ export component App inherits Window {
     // Glisser de la ligne unique : appui mémorisé,
     // seuil 5 pt (window_chrome::DRAG_THRESHOLD) ;
     // en dessous le clic garde son sens existant
-    // (menu chemin, pause, famille), au-dessus la
+    // (pause, famille), au-dessus la
     // fenêtre suit en boucle native et le clic de
     // relâchement est avalé par ce drapeau.
     property <length> caption-press-x: 0px;
@@ -4820,9 +4817,6 @@ export component App inherits Window {
     // menu de ligne s'y ancre côté Rust. Jamais une pause,
     // jamais la lecture immédiate de la ligne.
     callback row-context-menu(int, float, float);
-    // Clic sur le panda/titre fin : menu chemin façon IINA
-    // ancré sous le titre côté Rust. Jamais une pause.
-    callback title-path-menu(float, float);
 
     fs := FocusScope {
         width: parent.width; height: parent.height;
@@ -7774,9 +7768,9 @@ export component App inherits Window {
         // Titre du média centré dans la ligne unique :
         // dessiné ici, dans la barre opaque, jamais
         // recouvert par elle (défaut écran 22 déc. :
-        // titre absent en lecture). Clic = menu chemin
-        // façon IINA, glisser = fenêtre, clic droit et
-        // molette comme la vidéo.
+        // titre absent en lecture). Aucun menu au clic
+        // du titre façon Nami : glisser = fenêtre, clic
+        // droit et molette comme la vidéo.
         Rectangle {
             accessible-role: none;
             visible: root.title-in-bar;
@@ -7785,9 +7779,7 @@ export component App inherits Window {
             width: root.title-bar-w;
             height: 32px * root.k;
             border-radius: 6px * root.k;
-            background: bar-title-touch.has-hover
-                ? Palette.veil-08 : transparent;
-            animate background { duration: root.hover-dur; easing: ease-out; }
+            background: transparent;
             // Titre centre facon IINA, sans panda ni
             // duree collee (test ecran 23 dec. 2026 :
             // panda + titre apres Aide juges pas beaux).
@@ -7813,17 +7805,7 @@ export component App inherits Window {
                 - (root.speed != 1.0
                     ? root.speed-zone-w : 0px));
             height: parent.height;
-            accessible-role: button;
-            accessible-label: (root.lang-en
-                ? "File path: " : "Chemin du fichier : ")
-                + root.media-title;
-            accessible-expandable: true;
-            accessible-expanded: root.menu-open
-                && root.menu-title-context;
-            accessible-enabled: root.title-in-bar;
-            accessible-action-default => {
-                if (root.title-in-bar) { self.clicked(); }
-            }
+            accessible-role: none;
             enabled: root.title-in-bar;
             pointer-event(event) => {
                 if (event.kind == PointerEventKind.down
@@ -7850,9 +7832,6 @@ export component App inherits Window {
             clicked => {
                 if (!root.caption-dragged) {
                     fs.focus();
-                    root.title-path-menu(
-                        (self.mouse-x + self.absolute-position.x) / 1px,
-                        (self.mouse-y + self.absolute-position.y) / 1px);
                 }
                 root.caption-dragged = false;
             }

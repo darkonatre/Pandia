@@ -803,18 +803,6 @@ pub fn keyboard_context_anchor(
     }
 }
 
-fn separator(index: usize) -> MenuItem {
-    MenuItem {
-        id: format!("contexte.sep.{index}"),
-        label: String::new(),
-        shortcut: None,
-        enabled: false,
-        checked: None,
-        submenu: Vec::new(),
-        separator: true,
-    }
-}
-
 /// Compose le menu du clic droit depuis un instantané
 /// déjà construit : exactement la liste plate du bouton
 /// « Menu » (mêmes entrées, ordre, coches, grisés,

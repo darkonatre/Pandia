@@ -2957,13 +2957,15 @@ mod tests {
         // 400 ms entre boutons voisins, masquée au clic et
         // quand la barre se masque, aucune TouchArea dessus.
         for requis in [
-            "property <string> osc-tip-pending: \"\";",
-            "public function osc-tip-hover(text: string, cx: length, top: length, bottom: length) {",
+            "property <string> osc-tip-kind: \"\";",
+            "public function osc-tip-hover(kind: string, cx: length, top: length, bottom: length) {",
             "osc-tip-timer := Timer {",
             "interval: 600ms; running: false;",
             "osc-tip-warm-timer := Timer {",
             "interval: 400ms; running: false;",
-            "root.osc-tip-text = root.osc-tip-pending;",
+            "root.osc-tip-kind == \"volume\" ? \"Volume · \" + root.volume + \" %\"",
+            "root.osc-tip-kind == \"play\" ? (root.paused",
+            "root.osc-tip-kind == \"fullscreen\" ? (root.fullscreen",
             "else { osc-hide-timer.running = true; root.osc-tip-hide(); }",
             "osc-tip-label := Text {",
             "font-size: 12px * root.k;",
@@ -2980,6 +2982,26 @@ mod tests {
             "sorties infobulle OSC");
         assert_eq!(ui.matches("if (self.pressed) { root.osc-tip-hide(); }").count(), 13,
             "masquage au clic infobulle OSC");
+        // Table zone -> kind exhaustive : playlist deux
+        // fois (musique et outils), les autres une fois.
+        // Un kind faux ou renommé casse la garde, pas
+        // seulement le compte total.
+        for (kind, attendu) in [
+            ("prev", 1), ("play", 1), ("next", 1),
+            ("mute", 1), ("playlist", 2), ("cover", 1),
+            ("back-main", 1), ("duration", 1),
+            ("volume", 1), ("pip", 1), ("quick", 1),
+            ("fullscreen", 1),
+        ] {
+            let appel = format!("root.osc-tip-hover(\"{kind}\",");
+            assert_eq!(ui.matches(&appel).count(), attendu,
+                "kind infobulle OSC {kind}");
+            let branche = format!("root.osc-tip-kind == \"{kind}\"");
+            assert_eq!(ui.matches(&branche).count(), 1,
+                "branche infobulle OSC {kind}");
+        }
+        assert!(!ui.contains("osc-tip-pending"),
+            "ancien texte figé infobulle OSC");
     }
 
     #[test]

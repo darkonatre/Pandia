@@ -5419,22 +5419,38 @@ export component App inherits Window {
     // barre se masque. Aucune TouchArea : elle ne vole
     // jamais un clic, et rôle none car chaque bouton
     // porte déjà son libellé Narrator.
-    property <string> osc-tip-text: "";
-    property <string> osc-tip-pending: "";
+    // Kind stocké, texte déclaratif recalculé en direct :
+    // volume à la molette, lecture/pause, plein écran,
+    // muet, pochette et langue suivent l'état sous le
+    // survol, sans réarmer le délai ni clignoter.
+    property <string> osc-tip-kind: "";
+    property <string> osc-tip-text:
+        root.osc-tip-kind == "prev" ? (root.lang-en ? "Previous" : "Précédent")
+        : root.osc-tip-kind == "play" ? (root.paused ? (root.lang-en ? "Play" : "Lecture") : "Pause")
+        : root.osc-tip-kind == "next" ? (root.lang-en ? "Next" : "Suivant")
+        : root.osc-tip-kind == "mute" ? (root.muted ? (root.lang-en ? "Volume (muted)" : "Volume (muet)") : "Volume")
+        : root.osc-tip-kind == "playlist" ? (root.lang-en ? "Playlist and chapters" : "Playlist et chapitres")
+        : root.osc-tip-kind == "cover" ? (root.music-cover-hidden ? (root.lang-en ? "Show artwork" : "Afficher la pochette") : (root.lang-en ? "Hide artwork" : "Masquer la pochette"))
+        : root.osc-tip-kind == "back-main" ? (root.lang-en ? "Back to main window" : "Retour à la fenêtre principale")
+        : root.osc-tip-kind == "duration" ? (root.lang-en ? "Total duration / remaining time" : "Durée totale / temps restant")
+        : root.osc-tip-kind == "volume" ? "Volume · " + root.volume + " %"
+        : root.osc-tip-kind == "pip" ? (root.lang-en ? "Picture in picture" : "Mini / PiP")
+        : root.osc-tip-kind == "quick" ? (root.lang-en ? "Quick settings" : "Réglages rapides")
+        : root.osc-tip-kind == "fullscreen" ? (root.fullscreen ? (root.lang-en ? "Exit full screen" : "Quitter le plein écran") : (root.lang-en ? "Full screen" : "Plein écran"))
+        : "";
     property <length> osc-tip-center-x: 0px;
     property <length> osc-tip-anchor-top: 0px;
     property <length> osc-tip-anchor-bottom: 0px;
     property <bool> osc-tip-shown: false;
     property <bool> osc-tip-warm: false;
-    public function osc-tip-hover(text: string, cx: length, top: length, bottom: length) {
-        if (text == "") { return; }
+    public function osc-tip-hover(kind: string, cx: length, top: length, bottom: length) {
+        if (kind == "") { return; }
         root.pointer-activity();
-        root.osc-tip-pending = text;
+        root.osc-tip-kind = kind;
         root.osc-tip-center-x = cx;
         root.osc-tip-anchor-top = top;
         root.osc-tip-anchor-bottom = bottom;
         if (root.osc-tip-shown || root.osc-tip-warm) {
-            root.osc-tip-text = text;
             root.osc-tip-shown = true;
             root.osc-tip-warm = false;
         } else {
@@ -5443,7 +5459,7 @@ export component App inherits Window {
         }
     }
     public function osc-tip-leave() {
-        root.osc-tip-pending = "";
+        root.osc-tip-kind = "";
         if (root.osc-tip-shown) {
             root.osc-tip-shown = false;
             root.osc-tip-warm = true;
@@ -5452,7 +5468,7 @@ export component App inherits Window {
         }
     }
     public function osc-tip-hide() {
-        root.osc-tip-pending = "";
+        root.osc-tip-kind = "";
         root.osc-tip-shown = false;
         root.osc-tip-warm = false;
     }
@@ -5582,9 +5598,8 @@ export component App inherits Window {
         interval: 600ms; running: false;
         triggered => {
             self.running = false;
-            if (root.osc-tip-pending != "" && root.has-media
+            if (root.osc-tip-kind != "" && root.has-media
                     && root.osc-shown && !root.menu-open) {
-                root.osc-tip-text = root.osc-tip-pending;
                 root.osc-tip-shown = true;
             }
         }
@@ -7162,7 +7177,7 @@ export component App inherits Window {
                 back-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Previous" : "Précédent",
+                            root.osc-tip-hover("prev",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7208,7 +7223,7 @@ export component App inherits Window {
                 play-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.paused ? (root.lang-en ? "Play" : "Lecture") : "Pause",
+                            root.osc-tip-hover("play",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7240,7 +7255,7 @@ export component App inherits Window {
                 fwd-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Next" : "Suivant",
+                            root.osc-tip-hover("next",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7353,7 +7368,7 @@ export component App inherits Window {
             music-speaker-touch := TouchArea {
                 changed has-hover => {
                     if (self.has-hover && self.enabled) {
-                        root.osc-tip-hover(root.muted ? (root.lang-en ? "Volume (muted)" : "Volume (muet)") : "Volume",
+                        root.osc-tip-hover("mute",
                             self.absolute-position.x + self.width / 2,
                             self.absolute-position.y,
                             self.absolute-position.y + self.height);
@@ -7406,7 +7421,7 @@ export component App inherits Window {
                 music-list-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Playlist and chapters" : "Playlist et chapitres",
+                            root.osc-tip-hover("playlist",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7454,7 +7469,7 @@ export component App inherits Window {
                 music-cover-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.music-cover-hidden ? (root.lang-en ? "Show artwork" : "Afficher la pochette") : (root.lang-en ? "Hide artwork" : "Masquer la pochette"),
+                            root.osc-tip-hover("cover",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7496,7 +7511,7 @@ export component App inherits Window {
                 music-return-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Back to main window" : "Retour à la fenêtre principale",
+                            root.osc-tip-hover("back-main",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7720,7 +7735,7 @@ export component App inherits Window {
             dur-touch := TouchArea {
                 changed has-hover => {
                     if (self.has-hover && self.enabled) {
-                        root.osc-tip-hover(root.lang-en ? "Total duration / remaining time" : "Durée totale / temps restant",
+                        root.osc-tip-hover("duration",
                             self.absolute-position.x + self.width / 2,
                             self.absolute-position.y,
                             self.absolute-position.y + self.height);
@@ -7833,7 +7848,7 @@ export component App inherits Window {
                 vol-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover("Volume · " + root.volume + " %",
+                            root.osc-tip-hover("volume",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7942,7 +7957,7 @@ export component App inherits Window {
                 pip-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Picture in picture" : "Mini / PiP",
+                            root.osc-tip-hover("pip",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -7979,7 +7994,7 @@ export component App inherits Window {
                 list-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Playlist and chapters" : "Playlist et chapitres",
+                            root.osc-tip-hover("playlist",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -8029,7 +8044,7 @@ export component App inherits Window {
                 gear-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.lang-en ? "Quick settings" : "Réglages rapides",
+                            root.osc-tip-hover("quick",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);
@@ -8064,7 +8079,7 @@ export component App inherits Window {
                 fs-touch := TouchArea {
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
-                            root.osc-tip-hover(root.fullscreen ? (root.lang-en ? "Exit full screen" : "Quitter le plein écran") : (root.lang-en ? "Full screen" : "Plein écran"),
+                            root.osc-tip-hover("fullscreen",
                                 self.absolute-position.x + self.width / 2,
                                 self.absolute-position.y,
                                 self.absolute-position.y + self.height);

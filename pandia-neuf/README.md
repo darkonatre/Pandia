@@ -42,7 +42,11 @@ n'est poussé ni distribué sans accord de Redouane.
 pandia-neuf.exe [fichier.mkv]
 ```
 `libmpv-2.dll` à côté de l'exécutable. Sans argument :
-accueil panda + bouton Ouvrir.
+état vide sobre façon Nami (panda 56, « Déposez une vidéo
+ici », Ctrl+O) ; aucun écran d'accueil Reprendre, aucune
+IPTV (supprimés le 24 déc. 2026, absents de Nami).
+Historique, reprise de position, playlist locale
+.m3u/.m3u8/.pls et ouverture d'URL restent.
 
 ## Reste à prouver chez Redouane
 

@@ -54,10 +54,6 @@ export struct PanelRow {
     // seulement sur ces lignes, libellé accessible
     // nommant le champ pour Narrator.
     browse: bool,
-    // Pastille monogramme IPTV : initiales du titre pour
-    // toute chaîne flux, logo annoncé ou non, vide pour
-    // un fichier local. Aucune image distante téléchargée.
-    logo-initials: string,
     // Favori playlist : étoile pleine visible même hors
     // survol, étoile creuse au survol pour basculer.
     favorite: bool,
@@ -98,40 +94,11 @@ export struct PanelRow {
     eq-gains: [float],
     eq-values: [string],
     eq-labels: [string],
-    // Groupes IPTV playlist (panels.rs
-    // playlist_display_rows) : ligne dans une carte de
-    // groupe, premier/dernier rang visible de la carte
-    // (en-tête compris), bornes réelles monter/descendre
-    // (l'indice affiché ne les dit plus dès qu'un
-    // en-tête décale les lignes). Faux hors playlist
-    // groupée.
-    grouped: bool,
-    group-first: bool,
-    group-last: bool,
+    // Bornes réelles monter/descendre de la ligne
+    // playlist affichée (recherche/filtre favoris :
+    // l'indice affiché ne les dit pas).
     can-move-up: bool,
     can-move-down: bool,
-}
-
-// Une ligne de récents de l'accueil (cahier §3 :
-// lignes 32, icône 20, actions au survol, navigation
-// clavier) : titre, détail honnête à droite
-// (progression de reprise ou date, composé côté Rust),
-// nature pour l'icône (0 vidéo, 1 audio, 2 flux) et
-// sélection clavier par identité (history.rs).
-export struct HomeRecent {
-    title: string,
-    detail: string,
-    kind: int,
-    selected: bool,
-    // Progression de reprise 0..1, -1 sans reprise :
-    // mini-barre sous le titre, jamais inventée.
-    progress: float,
-    monogram: string,
-    // Vraie image locale extraite du film
-    // (home_thumbnails.rs) ; has-image faux =
-    // monogramme monochrome honnête.
-    image: image,
-    has-image: bool,
 }
 
 // Une ligne de la fenêtre Inspecteur séparée
@@ -275,8 +242,8 @@ export global Palette {
     out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
     // Typographie Windows 11 Fluent / WinUI 3 (24 déc.) :
     // Body 14, Caption plancher 12, sous-titres 14
-    // Semibold, titres panneaux/modales 16–20, accueil
-    // 28. Compact = Body 13, Caption toujours 12.
+    // Semibold, titres panneaux/modales 16–20.
+    // Compact = Body 13, Caption toujours 12.
     // Exceptions 9–10 : graduations égaliseur et
     // monogrammes décoratifs seulement. Aucune autre
     // taille littérale : garde theme::echelle_typographique_stricte.
@@ -385,10 +352,10 @@ component GlassBevel inherits Rectangle {
 // symboles texte : aucun rendu dépendant de la police,
 // aucun asset Apple/IINA copié. kind : 0 fermer/effacer/
 // retirer, 1 moins, 2 plus, 3 monter, 4 descendre,
-// 5 chevron droit, 6 puce pleine, 7 boucle, 8 boucle
-// un fichier, 9 tri, 10 mélange, 11 musique, 12 flux,
-// 13 lecture, 14 tout déplier, 15 tout replier,
-// 16 chevron bas. Le composant ne porte
+// 5 chevron droit, 6 puce pleine, 13 lecture,
+// 14 tout déplier, 15 tout replier, 16 chevron bas,
+// 17 étoile creuse, 18 étoile pleine. Le composant
+// ne porte
 // aucune zone tactile et reste muet pour Narrator : les
 // boutons parents gardent leurs libellés accessibles.
 component DrawnGlyph inherits Rectangle {
@@ -412,7 +379,7 @@ component DrawnGlyph inherits Rectangle {
         stroke: root.kind == 6 || root.kind == 13
                 || root.kind == 18
             ? transparent : root.glyph-color;
-        stroke-width: root.kind == 8 ? 1.3px : root.glyph-stroke;
+        stroke-width: root.glyph-stroke;
         stroke-line-cap: round;
         stroke-line-join: round;
         commands: root.kind == 1
@@ -427,18 +394,6 @@ component DrawnGlyph inherits Rectangle {
             ? "M6 3.5 L10.5 8 L6 12.5"
             : root.kind == 6
             ? "M8 5 a3 3 0 1 0 0.01 0"
-            : root.kind == 7
-            ? "M12.9 5.4 A5.1 5.1 0 1 0 13.3 9.2 M13.5 2.7 V5.7 H10.5"
-            : root.kind == 8
-            ? "M9.2 5.2 A4 4 0 1 0 9.6 8.4 M9.8 3 V5.5 H7.3 M11.8 6.4 L13.1 5.2 V11.8"
-            : root.kind == 9
-            ? "M4.8 12.5 V3.8 M3.1 6.2 Q4.8 3.8 6.5 6.2 M11.2 3.5 V12.2 M9.5 9.8 Q11.2 12.2 12.9 9.8"
-            : root.kind == 10
-            ? "M3 5 Q7 5 9 8 Q11 11 13 11 M3 11 Q7 11 9 8 Q11 5 13 5 M11 3.5 L13 5 L11 6.5 M11 9.5 L13 11 L11 12.5"
-            : root.kind == 11
-            ? "M7 12 V4.2 Q9.8 3.4 12.6 4.8 V10.6"
-            : root.kind == 12
-            ? "M8 2.8 a5.2 5.2 0 1 0 0.01 0 M8 6.4 a1.6 1.6 0 1 0 0.01 0"
             : root.kind == 13
             ? "M5.5 3.8 Q5.5 3 6.3 3.5 L12.2 7.4 Q12.9 8 12.2 8.6 L6.3 12.5 Q5.5 13 5.5 12.2 Z"
             : root.kind == 14
@@ -450,21 +405,6 @@ component DrawnGlyph inherits Rectangle {
             : root.kind == 17 || root.kind == 18
             ? "M8 2.6 L9.9 6.2 L13.8 6.7 L10.9 9.4 L11.7 13.3 L8 11.4 L4.3 13.3 L5.1 9.4 L2.2 6.7 L6.1 6.2 Z"
             : "M4.2 4.2 L11.8 11.8 M11.8 4.2 L4.2 11.8";
-    }
-    // Têtes de notes pleines : un contour de 1,5 px
-    // comblerait leur vide à petite taille et les
-    // rendrait irrégulières.
-    if root.kind == 11: Path {
-        accessible-role: none;
-        x: (parent.width - root.glyph-size) / 2;
-        y: (parent.height - root.glyph-size) / 2;
-        width: root.glyph-size;
-        height: root.glyph-size;
-        viewbox-width: 16;
-        viewbox-height: 16;
-        fill: root.glyph-color;
-        stroke: transparent;
-        commands: "M3.2 12.2 a2 1.7 0 1 0 4 0 a2 1.7 0 1 0 -4 0 M8.8 10.7 a2 1.7 0 1 0 4 0 a2 1.7 0 1 0 -4 0";
     }
 }
 
@@ -710,8 +650,8 @@ component OsdActionButton inherits Rectangle {
     }
 }
 
-// Bandeau mise à jour façon Sparkle/IINA, réutilisé à
-// l'accueil (dans la composition) et en lecture (en
+// Bandeau mise à jour façon Sparkle/IINA, réutilisé
+// sans média (surimpression) et en lecture (en
 // surimpression) : jamais les deux à la fois, has-media
 // tranche. Panda détouré, accent monochrome, trois choix
 // explicites ; rien ne s'installe sans la confirmation
@@ -741,7 +681,7 @@ component UpdateBanner inherits Rectangle {
     border-width: 1px;
     border-color: Palette.accent;
     // Fond bloquant : un clic dans le bandeau ne met pas
-    // le film en pause et ne traverse pas vers l'accueil.
+    // le film en pause et ne traverse pas vers dessous.
     TouchArea { enabled: root.enabled; }
     HorizontalLayout {
         x: 12px * root.k;
@@ -1043,9 +983,6 @@ component SidebarPanel inherits Rectangle {
     // État playlist (instance playlist seulement, faux/vide
     // dans l'autre : aucun pied ni action de ligne fantôme).
     in property <bool> playlist-mode: false;
-    // Groupes IPTV présents : boutons tout déplier/
-    // replier du pied, composés côté Rust.
-    in property <bool> playlist-grouped: false;
     // Filtre favoris seulement actif (pied playlist).
     in property <bool> playlist-favorites-only: false;
     // Favoris présents dans la playlist (badge du
@@ -1061,8 +998,7 @@ component SidebarPanel inherits Rectangle {
     in property <int> playlist-selection-count: 0;
     // Recherche playlist (instance playlist seulement) :
     // champ sous les onglets, filtrage côté Rust
-    // (panels::playlist_display_rows_filtered), aucun
-    // bleu, groupes dépliés pendant la recherche.
+    // (panels::playlist_display_rows), aucun bleu.
     in-out property <string> playlist-query: "";
     // Compteur résultats/total dans la pilule, composé
     // côté Rust (panels::playlist_search_results_label),
@@ -1073,9 +1009,9 @@ component SidebarPanel inherits Rectangle {
     // composées côté Rust) : pastilles sous la pilule,
     // seulement requête vide, aucun bleu.
     in property <[string]> playlist-recent-searches: [];
-    // Sélection visible (groupes repliés exclus) : la
-    // géométrie du glisser multi-lignes compte des
-    // lignes affichées, pas des entrées cachées.
+    // Sélection visible : la géométrie du glisser
+    // multi-lignes compte des lignes affichées, pas
+    // des entrées filtrées.
     in property <int> playlist-visible-selection-count: 0;
     // État historique (instance réglages, panneau 3).
     in property <bool> history-mode: false;
@@ -1760,7 +1696,7 @@ component SidebarPanel inherits Rectangle {
                         // cumulent sans se confondre. Sélection
                         // historique : bordure accent monochrome sur
                         // fond monochrome doux, comme les récents de
-                        // l'accueil, instantanée.
+                        // instantanée.
                         border-width: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? 1px
                             : (root.playlist-mode || root.history-mode) && item.selected ? 1px : 0px;
                         border-color: root.history-mode && item.selected
@@ -1769,72 +1705,25 @@ component SidebarPanel inherits Rectangle {
                             && !(root.playlist-dragging && (i == root.playlist-drag-from || root.playlist-drag-multi))
                             ? Palette.veil-55 : Palette.accent-soft-40;
                     }
-                    // Chevron redessiné de l'en-tête de
-                    // groupe playlist : droite = replié,
-                    // bas = déplié, décoratif pour
-                    // Narrator (état porté par la zone
-                    // de ligne, une seule zone par ligne).
-                    if root.playlist-mode && item.header: DrawnGlyph {
-                        kind: item.expanded ? 16 : 5;
-                        x: root.compact ? 6px : 8px;
-                        width: 16px;
-                        height: parent.height;
-                        glyph-size: 11px;
-                        glyph-color: Palette.text-secondary;
-                    }
                     if item.header: Text {
                            accessible-role: text;
-                           // Playlist : la zone de ligne
-                           // porte seule nom, compte et état
-                           // déplié ; le texte visuel ne se
-                           // réannonce pas. Autres panneaux
-                           // inchangés.
-                           accessible-label: root.playlist-mode
-                               ? "" : item.accessible-label;
-                           x: root.playlist-mode
-                               ? (root.compact ? 24px : 28px)
-                               : (root.compact ? 8px : 10px);
+                           accessible-label: item.accessible-label;
+                           x: root.compact ? 8px : 10px;
                            width: parent.width
-                               - (root.playlist-mode
-                                   ? (root.compact ? 64px : 72px)
-                                   : (root.compact ? 16px : 20px));
+                               - (root.compact ? 16px : 20px);
                            text: item.label;
                            font-size: 12px;
                            font-weight: 600;
                            color: Palette.text-secondary;
                            vertical-alignment: center; overflow: elide; }
-                    // Compte d'entrées du groupe à droite
-                    // de l'en-tête, replié compris.
-                    if root.playlist-mode && item.header: Text {
-                           accessible-role: none;
-                           x: parent.width - 40px;
-                           width: 32px;
-                           text: item.value;
-                           font-size: 12px;
-                           color: Palette.text-secondary;
-                           horizontal-alignment: right;
-                           vertical-alignment: center; overflow: elide; }
                     if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {
                            kind: 13; x: root.compact ? 6px : 7px; width: 12px;
                            height: parent.height; glyph-size: 10px;
                            glyph-color: item.missing ? Palette.veil-35 : Palette.accent; }
-                    if root.playlist-mode && item.logo-initials != "": Rectangle {
-                           x: root.compact ? 20px : 22px;
-                           y: (parent.height - (root.compact ? 20px : 22px)) / 2;
-                           width: root.compact ? 20px : 22px;
-                           height: root.compact ? 20px : 22px;
-                           border-radius: (root.compact ? 6px : 7px);
-                           background: Palette.accent-soft-20;
-                           border-width: 1px;
-                           border-color: Palette.accent-soft-40;
-                           Text { accessible-role: none; text: item.logo-initials;
-                                  font-size: root.compact ? 9px : 10px; font-weight: 700;
-                                  color: Palette.accent; horizontal-alignment: center;
-                                  vertical-alignment: center; } }
                     if !item.header && item.kind != 8: Text { accessible-role: none;
-                           x: root.playlist-mode ? ((root.compact ? 20px : 22px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : root.quick-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
+                           x: root.playlist-mode ? (root.compact ? 20px : 22px) : root.quick-mode ? (root.compact ? 12px : 14px) : (root.compact ? 8px : 10px);
                            width: panel-row.slider-row ? panel-row.slider-label-w
-                               : parent.width - (root.playlist-mode ? ((root.compact ? 78px : 88px) + (item.logo-initials != "" ? (root.compact ? 26px : 28px) : 0px)) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.quick-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.quick-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
+                               : parent.width - (root.playlist-mode ? (root.compact ? 78px : 88px) : item.kind == 7 ? (root.compact ? 90px : 104px) : root.history-mode ? (root.compact ? 38px : 44px) : root.quick-mode && item.kind == 2 ? (root.compact ? 76px : 80px) : root.quick-mode && (item.kind == 3 || item.kind == 4) ? 44px : (root.compact ? 16px : 20px));
                            text: item.label;
                            font-size: root.panel-row-font;
                            color: root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.veil-40
@@ -1927,17 +1816,14 @@ component SidebarPanel inherits Rectangle {
                             && !item.header && item.selected;
                         accessible-item-index: i;
                         accessible-item-count: root.items.length;
-                        accessible-expandable: (root.history-mode
-                                || root.playlist-mode)
+                        accessible-expandable: root.history-mode
                             && item.header;
-                        accessible-expanded: (root.history-mode
-                                || root.playlist-mode)
+                        accessible-expanded: root.history-mode
                             && item.header && item.expanded;
                         accessible-action-default => {
                             if (root.open && item.enabled
                                     && (!item.header
-                                        || root.history-mode
-                                        || root.playlist-mode)) {
+                                        || root.history-mode)) {
                                 root.panel-item(i);
                             }
                         }
@@ -1994,7 +1880,7 @@ component SidebarPanel inherits Rectangle {
                                 && event.button == PointerEventButton.right
                                 && !root.playlist-dragging
                                 && !self.pressed
-                                && ((root.playlist-mode && !item.header)
+                                && (root.playlist-mode
                                     || root.history-mode)) {
                                 root.row-context-menu(i,
                                     (self.mouse-x + self.absolute-position.x) / 1px,
@@ -2020,7 +1906,6 @@ component SidebarPanel inherits Rectangle {
                                 if (root.playlist-mode
                                         && root.playlist-query == ""
                                         && !root.playlist-favorites-only
-                                        && !item.header
                                         && root.items.length > 1
                                         && !root.playlist-click-ctrl
                                         && !root.playlist-click-shift) {
@@ -3527,7 +3412,7 @@ export component App inherits Window {
     // En lecture, le bandeau suit les contrôles : visible
     // en pause ou OSC affichée, il s'efface avec elle en
     // plein film et revient au mouvement de souris, sans
-    // jamais masquer l'image en permanence. À l'accueil,
+    // jamais masquer l'image en permanence. Sans média,
     // toujours visible jusqu'au choix.
     property <bool> update-banner-visible:
         root.update-banner-wanted
@@ -3723,59 +3608,6 @@ export component App inherits Window {
         }
     }
     in-out property <bool> drop-hover: false;
-    in-out property <[HomeRecent]> recent-rows: [];
-    // Indice sélectionné au clavier (-1 aucun) : la
-    // liste défile pour le garder visible, l'identité
-    // du film vit côté Rust (history::HomeSelection).
-    in-out property <int> recent-selected: -1;
-    // Hauteur réelle de la zone défilante des récents,
-    // lue par Rust au moment de PageHaut/PageBas pour le
-    // pas de page visible (history::page_step).
-    out property <length> recent-viewport-h:
-        recent-flick.height;
-    // Pas de rangée réel publié pour PageHaut/PageBas :
-    // pitch cartes en grande fenêtre, ligne 32 sinon.
-    out property <length> recent-row-pitch:
-        root.home-large ? root.recent-card-pitch : 32px;
-    // Sélection clavier toujours visible : défilement
-    // minimal instantané, comme les menus natifs.
-    changed recent-selected => {
-        if (!root.has-media && root.recent-selected >= 0) {
-            let top = root.home-large
-                ? Math.floor(max(0, root.recent-selected
-                    - (root.resume-label != "" ? 1 : 0)) / 4)
-                    * root.recent-card-pitch
-                : root.recent-selected * 32px;
-            let row-h = root.home-large ? root.recent-card-h : 32px;
-            if (top < -recent-flick.content-y) {
-                recent-flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
-            } else if (top + row-h > -recent-flick.content-y + recent-flick.height) {
-                recent-flick.scroll-to(
-                    { x: 0px, y: top + row-h - recent-flick.height },
-                    ScrollBehavior.instant);
-            }
-        }
-    }
-    in-out property <string> resume-label: "";
-    in-out property <string> resume-title: "";
-    in-out property <string> resume-detail: "";
-    in-out property <float> resume-progress: -1;
-    in-out property <string> resume-monogram: "";
-    in-out property <image> resume-image;
-    in-out property <bool> resume-has-image: false;
-    out property <bool> home-large: root.width >= 1100px && root.height >= 700px;
-    out property <int> recent-columns: root.home-large ? 4 : 1;
-    // Grande fenêtre : colonne 1360, cartes image
-    // quasi 16:9 qui grandissent avec la colonne
-    // (conseil 24 déc. : remplir sans gonfler, aucun
-    // contenu inventé) ; au seuil 1100, image 126 et
-    // carte 210, une rangée + reprise tiennent.
-    property <length> home-col-w: max(0px, min(root.width - (root.home-large ? 96px : 64px), root.home-large ? 1360px : 760px));
-    property <length> recent-card-w: (root.home-col-w - 36px) / 4;
-    property <length> recent-image-h: min(172px, root.recent-card-w * 0.52);
-    property <length> recent-card-h: root.recent-image-h + 84px;
-    property <length> recent-card-pitch: root.recent-card-h + 12px;
-    property <length> resume-card-h: max(210px, min(240px, root.home-col-w * 0.176));
     in-out property <bool> url-open: false;
     // Deux sidebars simultanées façon IINA : emplacement
     // Playlist/Chapitres (1) et emplacement famille
@@ -3809,7 +3641,6 @@ export component App inherits Window {
     // (mélanger/restaurer, vider sauf en cours), façon
     // IINA. L'état vient du modèle Rust, jamais deviné ici.
     in-out property <bool> playlist-mode: false;
-    in-out property <bool> playlist-grouped: false;
     in-out property <bool> playlist-favorites-only: false;
     in-out property <int> playlist-favorites-count: 0;
     in-out property <string> playlist-favorites-accessible: "";
@@ -3833,7 +3664,7 @@ export component App inherits Window {
     in-out property <int> playlist-selection-count: 0;
     in-out property <int> playlist-visible-selection-count: 0;
     // Recherche playlist : texte gardé ici, filtrage
-    // et groupes dépliés côté Rust (panels.rs).
+    // côté Rust (panels.rs).
     in-out property <string> playlist-query: "";
     in-out property <string> playlist-search-results: "";
     in-out property <string> playlist-search-results-accessible: "";
@@ -3862,7 +3693,7 @@ export component App inherits Window {
     // vit côté Rust (history::HistorySidebarSelection),
     // en-têtes jamais sélectionnés. Défilement minimal
     // instantané pour la garder visible, comme les
-    // récents de l'accueil et les menus natifs (aucune
+    // les menus natifs (aucune
     // animation de sélection à couper).
     in-out property <int> history-selected-row: -1;
     in-out property <[string]> history-recent-searches: [];
@@ -4183,11 +4014,6 @@ export component App inherits Window {
     // coche du menu Fenêtre. Non modale : elle ne bloque
     // ni clics, ni clavier, ni dépôts de cette fenêtre.
     in-out property <bool> inspector-open: false;
-    // Version réelle du Cargo publiée par Rust (about.rs),
-    // source unique pour l'accueil et la fenêtre séparée
-    // À propos / Points forts.
-    in-out property <string> app-version: "";
-    in-out property <string> home-line: "";
     // Visibilité retardée des modales rognage/delogo : vraie
     // dès l'ouverture, repassée à faux seulement après le
     // fondu de sortie (minuteries ci-dessous). Pendant le
@@ -4201,10 +4027,10 @@ export component App inherits Window {
     // Accessibilité : chaque surface masquée par opacité a
     // une visibilité retardée jumelle. Le fondu visuel est
     // inchangé, puis visible:false retire réellement la
-    // surface de l'arbre UIA/Narrator. Sans cela, accueil,
+    // surface de l'arbre UIA/Narrator. Sans cela, état vide,
     // OSC auto-masquée et modales fermées restaient lus.
-    property <bool> home-wanted: !root.has-media;
-    property <bool> home-shown: true;
+    property <bool> empty-wanted: !root.has-media;
+    property <bool> empty-shown: true;
     property <bool> music-wanted: root.has-media && root.audio-only;
     property <bool> music-shown: false;
     property <bool> title-wanted: root.has-media && root.show-title
@@ -4243,10 +4069,8 @@ export component App inherits Window {
             ? 104px * root.k : 0px);
     property <bool> url-shown: false;
     property <bool> delete-shown: false;
-    property <bool> resume-wanted: root.resume-label != "";
-    property <bool> resume-a11y-shown: false;
     // Bandeau mise à jour en lecture : même composant
-    // qu'à l'accueil, en surimpression sous titre/menus
+    // que sans média, en surimpression sous titre/menus
     // (musique/mini : en haut du carré), OSD décalée
     // dessous. Sous sidebar, menus et modales dans
     // l'arbre : il ne les recouvre jamais.
@@ -4628,14 +4452,12 @@ export component App inherits Window {
     // Défilement titre musique : coupé avec les animations,
     // hors musique et dès que les contrôles remplacent le titre.
     property <duration> music-marquee-dur: root.animations-enabled ? (root.music-mode && !root.music-marquee-hold ? 8000ms : 0ms) : 0ms;
-    // Texte retenu pendant le fondu de sortie (OSD 500 ms,
-    // reprise accueil) : sans lui, le texte disparaîtrait
+    // Texte retenu pendant le fondu de sortie (OSD
+    // 500 ms) : sans lui, le texte disparaîtrait
     // d'un coup dès la fermeture, fondu vide.
     property <string> notice-shown: "";
     property <bool> osd-bar-shown: root.osd-progress >= 0 && root.notice-shown == root.osd-progress-label && root.notice-a11y-shown;
-    property <string> resume-shown: "";
     changed notice => { if (root.notice != "") { root.notice-shown = root.notice; } }
-    changed resume-label => { if (root.resume-label != "") { root.resume-shown = root.resume-label; } }
     property <string> chapter-shown: "";
     // Vitesse retenue pendant le fondu de sortie : sans elle,
     // le libellé passerait à « 1× » dès le retour à 1,0.
@@ -4645,9 +4467,9 @@ export component App inherits Window {
     // Panneau rouvert : sans remise à zéro, il garderait
     // l'ancien défilement (les menus gèrent la leur dans
     // MenuPanel).
-    changed home-wanted => {
-        if (root.home-wanted) { root.home-shown = true; }
-        else { home-hide-timer.running = true; }
+    changed empty-wanted => {
+        if (root.empty-wanted) { root.empty-shown = true; }
+        else { empty-hide-timer.running = true; }
     }
     changed music-wanted => {
         if (root.music-wanted) { root.music-shown = true; }
@@ -4720,10 +4542,6 @@ export component App inherits Window {
     changed menu-bar-wanted => {
         if (root.menu-bar-wanted) { root.menu-bar-shown = true; }
         else { menu-bar-hide-timer.running = true; }
-    }
-    changed resume-wanted => {
-        if (root.resume-wanted) { root.resume-a11y-shown = true; }
-        else { resume-hide-timer.running = true; }
     }
     changed menu-open => {
         if (root.menu-open) {
@@ -4872,10 +4690,10 @@ export component App inherits Window {
             if (!root.menu-open) { root.menu-shown = false; }
         }
     }
-    home-hide-timer := Timer {
+    empty-hide-timer := Timer {
         interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
         running: false;
-        triggered => { self.running = false; if (!root.home-wanted) { root.home-shown = false; } }
+        triggered => { self.running = false; if (!root.empty-wanted) { root.empty-shown = false; } }
     }
     music-hide-timer := Timer {
         interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
@@ -4932,11 +4750,6 @@ export component App inherits Window {
         running: false;
         triggered => { self.running = false; if (!root.delete-open) { root.delete-shown = false; } }
     }
-    resume-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => { self.running = false; if (!root.resume-wanted) { root.resume-a11y-shown = false; } }
-    }
     update-banner-hide-timer := Timer {
         interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
         running: false;
@@ -4980,20 +4793,7 @@ export component App inherits Window {
     // Touche normalisée + modificateurs -> action résolue
     // côté Rust (shortcuts.rs) ; true = touche consommée.
     callback key-event(string, bool, bool, bool, bool, bool) -> bool;
-    callback open-recent(int);
-    // Retirer le récent i de l'accueil (action au survol
-    // et Suppr clavier) : entrée d'historique seulement,
-    // jamais le fichier, même chemin que le panneau
-    // Historique, validé côté Rust.
-    callback remove-recent(int);
-    // Clic droit sur un récent de l'accueil : même menu
-    // complet que l'historique, ancré au point du clic.
-    callback recent-context-menu(int, float, float);
-    // Bouton dossier au survol : afficher dans
-    // l'Explorateur, validé côté Rust.
-    callback show-recent(int);
     callback open-url(string);
-    callback resume-last();
     callback panel-item(int, int);
     // Pas à pas −/+ d'une ligne de panneau (égaliseur) :
     // panneau, ligne, sens (-1/+1).
@@ -5394,7 +5194,7 @@ export component App inherits Window {
             // sans pause ni sortie plein écran. Menu,
             // panneau, modale, bandeau et OSD capture
             // gardent leur priorité ci-dessus ; sans média,
-            // Tab garde son rôle accueil. Toute autre
+            // Tab ne vise rien. Toute autre
             // touche (flèches lecture, lettres) traverse
             // vers les raccourcis ordinaires ci-dessous.
             if (root.has-media && !root.menu-open
@@ -5506,14 +5306,25 @@ export component App inherits Window {
         }
     }
 
-    // Accueil IINA : fenêtre 560x440 (redimensionnée côté
-    // Rust), padding 32, en-tête icône 68 + titre 20 gras +
-    // version 13, boutons Ouvrir à droite, récents lignes 32.
+    // État vide sans média remodelé Nami (24 déc. 2026,
+    // valeurs relevées seules dans le dépôt public,
+    // aucun code/asset GPL) : pile centrée, espacement
+    // 12, icône 56, titre 16, aide 12, aucun bouton,
+    // aucune carte, aucun récent. Écart Pandia : le
+    // panda détouré tient lieu d'icône (opacité 0,65 :
+    // identité gardée, hiérarchie calme proche du
+    // glyphe 25 % relevé, audit Manus), texte français,
+    // couleurs monochromes
+    // (titre voile 55 %, aide voile 33 %, proches des
+    // 50 % / 31 % relevés). Ouverture par le menu,
+    // Ctrl+O, dépôt de fichier ou collage.
     Rectangle {
-        visible: root.home-shown;
+        visible: root.empty-shown;
         accessible-role: groupbox;
         accessible-label: "Pandia";
-        accessible-description: root.home-line;
+        accessible-description: root.lang-en
+            ? "Drop a video here. Ctrl+O to open a file."
+            : "Déposez une vidéo ici. Ctrl+O pour ouvrir un fichier.";
         opacity: root.has-media ? 0 : 1;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         animate border-width { duration: root.controls-dur; easing: ease-in-out; }
@@ -5521,356 +5332,29 @@ export component App inherits Window {
         border-width: root.drop-hover && !root.has-media ? 3px : 0px;
         border-color: Palette.accent;
         VerticalLayout {
-            // Sous la barre de menus (28/24 × k en haut de
-            // l'accueil) : avant, y 24 passait sous la
-            // barre et la tête du panda était coupée
-            // (capture Redouane du 22 déc. 2026).
-            // Colonne centrée bornée : en plein écran,
-            // l'accueil ne s'étale plus bord à bord
-            // (capture Redouane 22 déc., 8,6/10) ; en
-            // petite fenêtre, marges 32 inchangées.
-            width: root.home-col-w;
-            x: (parent.width - self.width) / 2;
-            // Centrée verticalement et bornée au contenu
-            // réel : en plein écran, plus de grand vide
-            // sous les récents (retest 8,9/10) ; en
-            // petite fenêtre, hauteur disponible entière
-            // et marges 24 inchangées, récents défilants.
-            height: max(0px, min(
-                parent.height - root.menu-bar-h - 48px,
-                68px + (root.update-banner-wanted && !root.has-media
-                    ? 92px : 0px)
-                + (root.resume-label != "" ? (root.home-large ? root.resume-card-h : 36px) : 0px)
-                + 16px
-                + min(root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch : root.recent-rows.length * 32px, root.home-large ? root.recent-card-pitch * 2 : 320px)
-                + 60px));
-            y: root.menu-bar-h + max(24px,
-                (parent.height - root.menu-bar-h - self.height) / 2);
-            animate y, height { duration: root.fade-dur; easing: ease-in-out; }
+            alignment: center;
             spacing: 12px;
             HorizontalLayout {
-                height: 68px;
-                spacing: 14px;
+                alignment: center;
                 Image {
                     accessible-role: none;
                     source: @image-url("assets/panda_transparent.png");
-                    width: 68px; height: 68px;
+                    width: 56px; height: 56px;
+                    opacity: 0.65;
                     image-fit: contain;
-                }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Text { accessible-role: none; text: "Pandia"; font-size: 20px; font-weight: 700; color: Palette.text; }
-                    Text { accessible-role: none; text: root.home-line; font-size: 12px; color: Palette.text-secondary; }
-                }
-                Rectangle { horizontal-stretch: 1; }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 8px;
-                    Rectangle {
-                        width: 170px; height: 32px; border-radius: 8px;
-                        background: open-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
-                        animate background { duration: root.hover-dur; easing: ease-out; }
-                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
-                               horizontal-alignment: center; vertical-alignment: center; }
-                        open-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en ? "Open a file…" : "Ouvrir un fichier…";
-                            accessible-enabled: !root.has-media;
-                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
-                            enabled: !root.has-media; clicked => { root.open-file(); } }
-                    }
-                    Rectangle {
-                        width: 170px; height: 32px; border-radius: 8px;
-                        background: url-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                        animate background { duration: root.hover-dur; easing: ease-out; }
-                        Text { accessible-role: none; text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: Palette.text; font-size: 14px;
-                               horizontal-alignment: center; vertical-alignment: center; }
-                        url-touch := TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…";
-                            accessible-enabled: !root.has-media;
-                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
-                            enabled: !root.has-media; clicked => { root.url-open = true; } }
-                    }
-                }
-            }
-            UpdateBanner {
-                visible: root.update-banner-shown && !root.has-media;
-                height: root.update-banner-wanted && !root.has-media
-                    ? 92px : 0px;
-                opacity: root.update-banner-wanted && !root.has-media
-                    ? 1 : 0;
-                            animate opacity { duration: root.fade-dur; easing: ease-in-out; }
-                version: root.update-banner-version-shown;
-        notes: root.update-banner-notes-shown;
-                lang-en: root.lang-en;
-                focused-index: root.update-banner-focus;
-                enabled: root.update-banner-wanted && !root.has-media
-                    && !root.url-open && !root.text-edit-open;
-                k: 1.0; controls-dur: root.controls-dur; hover-dur: root.hover-dur;
-                action(a) => { root.update-banner-action(a); }
-            }
-            Rectangle {
-                visible: root.resume-a11y-shown;
-                height: root.resume-label != "" ? (root.home-large ? root.resume-card-h : 36px) : 0px; border-radius: root.home-large ? 16px : 8px;
-                opacity: root.resume-label != "" ? 1 : 0;
-                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                background: root.home-large ? Palette.surface-3 : resume-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                border-width: root.home-large ? 1px : 0px;
-                border-color: root.recent-selected == 0 ? Palette.accent : Palette.veil-18;
-                clip: true;
-                if root.home-large && root.resume-has-image: Image {
-                    accessible-role: none;
-                    source: root.resume-image;
-                    x: parent.width * 0.52; width: parent.width * 0.48; height: parent.height;
-                    image-fit: cover;
-                }
-                if root.home-large && root.resume-has-image: Rectangle {
-                    accessible-role: none;
-                    x: parent.width * 0.52; width: 180px; height: parent.height;
-                    background: @linear-gradient(90deg, Palette.surface-3 0%, transparent 100%);
-                }
-                if root.home-large && root.resume-has-image: Image {
-                    accessible-role: none;
-                    source: @image-url("assets/panda_transparent.png");
-                    x: parent.width - 88px; y: parent.height - 88px;
-                    width: 76px; height: 76px;
-                    image-fit: contain; opacity: 0.95;
-                }
-                if root.home-large && !root.resume-has-image: Rectangle {
-                    accessible-role: none;
-                    x: parent.width * 0.55; width: parent.width * 0.45; height: parent.height;
-                    background: Palette.veil-08;
-                    Text { accessible-role: none; text: root.resume-monogram; font-size: 72px; font-weight: 700; color: Palette.veil-25; horizontal-alignment: center; vertical-alignment: center; }
-                    Image { accessible-role: none; source: @image-url("assets/panda_transparent.png"); x: parent.width - 150px; y: parent.height - 150px; width: 140px; height: 140px; image-fit: contain; opacity: 0.9; }
-                }
-                if root.home-large: VerticalLayout {
-                    x: 28px; y: 24px; width: parent.width * 0.52; height: parent.height - 48px;
-                    spacing: 8px; alignment: start;
-                    Text { accessible-role: none; text: root.lang-en ? "Resume" : "Reprendre"; font-size: 14px; font-weight: 700; color: Palette.text-secondary; }
-                    Text { accessible-role: none; text: root.resume-title; font-size: 28px; font-weight: 700; color: Palette.text; overflow: elide; }
-                    Text { accessible-role: none; text: root.resume-detail; font-size: 12px; color: Palette.text-secondary; overflow: elide; }
-                    if root.resume-progress >= 0: Rectangle {
-                        height: 4px; border-radius: 2px; background: Palette.veil-25;
-                        Rectangle { x: 0px; width: parent.width * root.resume-progress; height: parent.height; border-radius: 2px; background: Palette.accent-fill; }
-                    }
-                    Rectangle { height: 8px; }
-                    Rectangle {
-                        width: min(parent.width, 340px); height: 36px; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; x: 16px; width: parent.width - 32px; height: parent.height; text: root.resume-shown; font-size: 14px; font-weight: 600; color: Palette.on-accent; vertical-alignment: center; overflow: elide; }
-                    }
-                }
-                animate background { duration: root.hover-dur; easing: ease-out; }
-                Text { accessible-role: none; visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown;
-                       font-size: 14px; color: Palette.text; vertical-alignment: center; overflow: elide; }
-                resume-touch := TouchArea {
-                    accessible-role: button;
-                    accessible-label: root.resume-label;
-                    accessible-enabled: !root.has-media && root.resume-label != "";
-                    accessible-action-default => { if (!root.has-media && root.resume-label != "") { self.clicked(); } }
-                    enabled: !root.has-media && root.resume-label != ""; clicked => { root.resume-last(); } }
-            }
-            Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 14px; font-weight: 700; color: Palette.text-secondary; }
-            recent-flick := Flickable {
-                accessible-role: list;
-                accessible-label: root.lang-en ? "Recent" : "Récents";
-                accessible-item-count: root.recent-rows.length;
-                vertical-stretch: 1;
-                interactive: !root.has-media;
-                content-height: root.has-media ? 0px : root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch : root.recent-rows.length * 32px;
-                Rectangle {
-                    height: parent.content-height;
-                    for row[i] in root.recent-rows: Rectangle {
-                        x: root.home-large ? Math.mod(i - (root.resume-label != "" ? 1 : 0), 4) * (root.recent-card-w + 12px) : 0px;
-                        y: root.home-large ? Math.floor((i - (root.resume-label != "" ? 1 : 0)) / 4) * root.recent-card-pitch : i * 32px;
-                        visible: !(root.home-large && root.resume-label != "" && i == 0);
-                        width: root.home-large ? root.recent-card-w : parent.width;
-                        height: root.home-large ? root.recent-card-h : 32px; border-radius: root.home-large ? 12px : 4px;
-                        clip: root.home-large;
-                        // Sélection clavier accent monochrome, survol
-                        // instantané comme les listes natives
-                        // (aucune animation par ligne).
-                        background: root.home-large ? Palette.surface-3 : row.selected ? Palette.accent-soft-35
-                            : row-touch.has-hover ? Palette.veil-12 : transparent;
-                        border-width: row.selected ? 1px : 0px;
-                        border-color: Palette.accent;
-                        // Piste fine bornée (layout::
-                        // home_recent_track_w) : le reste à
-                        // voir se lit sans ligne pleine
-                        // largeur, aucun bleu.
-                        if !root.home-large && row.progress >= 0: Rectangle {
-                            x: 38px; y: parent.height - 3px;
-                            width: max(0px, min(parent.width - 76px, 320px));
-                            height: 2px; border-radius: 1px;
-                            background: Palette.veil-25;
-                            Rectangle {
-                                x: 0px; y: 0px;
-                                width: parent.width * row.progress;
-                                height: parent.height;
-                                border-radius: 1px;
-                                background: Palette.accent-fill;
-                            }
-                        }
-                        if root.home-large: Rectangle {
-                            accessible-role: none;
-                            x: 0px; y: 0px; width: parent.width; height: root.recent-image-h;
-                            background: Palette.veil-08;
-                            if row.has-image: Image {
-                                accessible-role: none;
-                                source: row.image;
-                                width: parent.width; height: parent.height;
-                                image-fit: cover;
-                            }
-                            if !row.has-image: Text { accessible-role: none; text: row.monogram; font-size: 44px; font-weight: 700; color: Palette.veil-25; horizontal-alignment: center; vertical-alignment: center; }
-                            DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13; x: 12px; y: 12px; width: 22px; height: 22px; glyph-size: 18px; glyph-color: Palette.accent; }
-                            if row.progress >= 0: Rectangle {
-                                x: 0px; y: parent.height - 4px; width: parent.width; height: 4px; background: Palette.veil-25;
-                                Rectangle { x: 0px; width: parent.width * row.progress; height: parent.height; background: Palette.accent-fill; }
-                            }
-                        }
-                        if root.home-large: VerticalLayout {
-                            x: 12px; y: root.recent-image-h + 10px; width: parent.width - 24px; height: 66px; spacing: 4px;
-                            Text { accessible-role: none; text: row.title; font-size: 14px; font-weight: 600; color: Palette.text; overflow: elide; }
-                            Text { accessible-role: none; text: row.detail; font-size: 12px; color: Palette.text-secondary; overflow: elide; }
-                        }
-                        row-touch := TouchArea {
-                            accessible-role: list-item;
-                            // Narrator : titre puis détail
-                            // discriminant dans le même libellé,
-                            // jamais le titre seul en double.
-                            accessible-label: row.detail == "" ? row.title
-                                : row.title + ", " + row.detail;
-                            accessible-description: "";
-                            accessible-enabled: !root.has-media;
-                            accessible-item-selectable: true;
-                            accessible-item-selected: row.selected;
-                            accessible-item-index: i;
-                            accessible-item-count: root.recent-rows.length;
-                            accessible-action-default => { if (!root.has-media) { self.clicked(); } }
-                            enabled: !root.has-media; clicked => { root.open-recent(i); }
-                            // Clic droit : menu complet du
-                            // récent, jamais l'ouverture.
-                            pointer-event(event) => {
-                                if (event.kind == PointerEventKind.down
-                                    && event.button == PointerEventButton.right
-                                    && !self.pressed
-                                    && !root.has-media) {
-                                    root.recent-context-menu(i,
-                                        (self.mouse-x + self.absolute-position.x) / 1px,
-                                        (self.mouse-y + self.absolute-position.y) / 1px);
-                                }
-                            } }
-                        if root.home-large && (row-touch.has-hover || row.selected): Rectangle {
-                            x: parent.width - 60px; y: 8px; width: 24px; height: 24px; border-radius: 12px; background: Palette.veil-20;
-                            Text { accessible-role: none; text: "▸"; color: Palette.text; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: (root.lang-en ? "Show in Explorer: " : "Afficher dans l’Explorateur : ") + row.title;
-                                accessible-enabled: !root.has-media && row.kind != 2;
-                                accessible-action-default => { if (!root.has-media && row.kind != 2) { self.clicked(); } }
-                                enabled: !root.has-media && row.kind != 2;
-                                clicked => { root.show-recent(i); }
-                            }
-                        }
-                        if root.home-large && (row-touch.has-hover || row.selected): Rectangle {
-                            x: parent.width - 32px; y: 8px; width: 24px; height: 24px; border-radius: 12px; background: Palette.veil-20;
-                            DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 10px; width: parent.width; height: parent.height; }
-                            TouchArea {
-                                accessible-role: button;
-                                accessible-label: (root.lang-en ? "Remove from history: " : "Retirer de l'historique : ") + row.title;
-                                accessible-enabled: !root.has-media;
-                                accessible-action-default => { if (!root.has-media) { self.clicked(); } }
-                                enabled: !root.has-media;
-                                clicked => { root.remove-recent(i); }
-                            }
-                        }
-                        HorizontalLayout {
-                            visible: !root.home-large;
-                            x: 8px; width: parent.width - 16px; spacing: 10px;
-                            // Icône 20 par nature : vidéo, audio,
-                            // flux (glyphes redessinés, accent monochrome).
-                            DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
-                                         width: 20px; height: parent.height;
-                                         glyph-size: 15px; glyph-color: Palette.accent; }
-                            Text { accessible-role: none; text: row.title; font-size: 14px; color: Palette.text;
-                                   vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            Text { accessible-role: none; text: row.detail; font-size: 12px; color: Palette.text-secondary;
-                                   vertical-alignment: center; }
-                            // Bouton dossier au survol :
-                            // afficher dans l'Explorateur
-                            // (local seulement, flux = rien),
-                            // place réservée comme le ✕.
-                            Rectangle {
-                                width: 24px; height: 24px; border-radius: 12px;
-                                y: 4px;
-                                opacity: !root.has-media && row.kind != 2
-                                    && (row-touch.has-hover || show-touch.has-hover || row.selected) ? 1 : 0;
-                                background: show-touch.has-hover ? Palette.veil-20 : Palette.veil-08;
-                                // Dossier redessiné : onglet +
-                                // corps, aucun asset.
-                                Rectangle {
-                                    x: 5px; y: 7px; width: 7px; height: 3px;
-                                    border-radius: 1px; background: Palette.text-secondary;
-                                }
-                                Rectangle {
-                                    x: 5px; y: 9px; width: 14px; height: 8px;
-                                    border-radius: 1px; background: Palette.text-secondary;
-                                }
-                                show-touch := TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: (root.lang-en
-                                        ? "Show in Explorer: " : "Afficher dans l’Explorateur : ") + row.title;
-                                    accessible-enabled: !root.has-media && row.kind != 2;
-                                    accessible-action-default => {
-                                        if (!root.has-media && row.kind != 2) { self.clicked(); }
-                                    }
-                                    enabled: !root.has-media && row.kind != 2
-                                        && (row-touch.has-hover || show-touch.has-hover || row.selected);
-                                    clicked => { root.show-recent(i); } }
-                            }
-                            // Action au survol (cahier §3) :
-                            // retirer de l'historique, fichier
-                            // conservé ; visible aussi sur la
-                            // ligne sélectionnée au clavier.
-                            Rectangle {
-                                width: 24px; height: 24px; border-radius: 12px;
-                                y: 4px;
-                                // Opacité, pas visible : la place
-                                // reste réservée, le détail ne
-                                // saute pas au survol.
-                                opacity: !root.has-media
-                                    && (row-touch.has-hover || show-touch.has-hover || remove-touch.has-hover || row.selected) ? 1 : 0;
-                                background: remove-touch.has-hover ? Palette.veil-20 : Palette.veil-08;
-                                DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 10px;
-                                             width: parent.width; height: parent.height; }
-                                remove-touch := TouchArea {
-                                    accessible-role: button;
-                                    accessible-label: (root.lang-en
-                                        ? "Remove from history: " : "Retirer de l'historique : ") + row.title;
-                                    // Narrator voit le bouton même
-                                    // hors survol (il ne survole
-                                    // pas) ; la souris, elle, ne
-                                    // clique que le ✕ visible.
-                                    accessible-enabled: !root.has-media;
-                                    accessible-action-default => {
-                                        if (!root.has-media) { self.clicked(); }
-                                    }
-                                    enabled: !root.has-media
-                                        && (row-touch.has-hover || show-touch.has-hover || remove-touch.has-hover || row.selected);
-                                    clicked => { root.remove-recent(i); } }
-                            }
-                        }
-                    }
                 }
             }
             Text {
-                visible: root.recent-rows.length == 0;
-                height: root.recent-rows.length == 0 ? 16px : 0px;
-                opacity: root.recent-rows.length == 0 ? 1 : 0;
-                            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                text: root.lang-en ? "Drop movies, a folder or subtitles here." : "Glissez des films, un dossier ou des sous-titres ici.";
-                font-size: 14px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center;
+                accessible-role: none;
+                text: root.lang-en ? "Drop a video here" : "Déposez une vidéo ici";
+                font-size: 16px; color: Palette.veil-55;
+                horizontal-alignment: center;
+            }
+            Text {
+                accessible-role: none;
+                text: root.lang-en ? "Ctrl+O to open a file" : "Ctrl+O pour ouvrir un fichier";
+                font-size: 12px; color: Palette.veil-33;
+                horizontal-alignment: center;
             }
             if root.notice != "": Text {
                 accessible-role: none;
@@ -5881,6 +5365,27 @@ export component App inherits Window {
                 horizontal-alignment: center; wrap: word-wrap;
             }
         }
+        // Bandeau mise à jour sans média, en surimpression
+        // sous la barre de menus : même composant qu'en
+        // lecture.
+        UpdateBanner {
+            visible: root.update-banner-shown && !root.has-media;
+            width: min(parent.width - 32px, 560px);
+            height: 92px;
+            x: (parent.width - self.width) / 2;
+            y: root.menu-bar-h + 12px;
+            opacity: root.update-banner-wanted && !root.has-media
+                ? 1 : 0;
+            animate opacity { duration: root.fade-dur; easing: ease-in-out; }
+            version: root.update-banner-version-shown;
+            notes: root.update-banner-notes-shown;
+            lang-en: root.lang-en;
+            focused-index: root.update-banner-focus;
+            enabled: root.update-banner-wanted && !root.has-media
+                && !root.url-open && !root.text-edit-open;
+            k: 1.0; controls-dur: root.controls-dur; hover-dur: root.hover-dur;
+            action(a) => { root.update-banner-action(a); }
+        }
         Rectangle {
             visible: root.url-shown && !root.has-media;
             accessible-role: groupbox;
@@ -5889,7 +5394,7 @@ export component App inherits Window {
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             background: Palette.surface-a90;
             // Fond modal bloquant : aucun clic ne traverse vers
-            // les boutons d'accueil sous le fondu ; coupé dès la
+            // l'état vide sous le fondu ; coupé dès la
             // fermeture, le fondu de sortie ne bloque rien.
             TouchArea { enabled: !root.has-media && root.url-open; }
             VerticalLayout {
@@ -8022,7 +7527,6 @@ export component App inherits Window {
             ? (root.compact-interface ? 6px : 8px)
             : (root.compact-interface ? 6px : 10px);
         playlist-mode: root.playlist-open && root.playlist-tab == 0;
-        playlist-grouped: root.playlist-grouped;
         playlist-favorites-only: root.playlist-favorites-only;
         playlist-favorites-count: root.playlist-favorites-count;
         playlist-favorites-accessible: root.playlist-favorites-accessible;
@@ -8272,7 +7776,7 @@ export component App inherits Window {
             width: parent.width; height: 1px;
             background: Palette.veil-18;
         }
-        // Zone vide de la ligne unique (accueil, titre
+        // Zone vide de la ligne unique (sans média, titre
         // masqué) : glisser la fenêtre au seuil, clic
         // et double-clic gardent leur sens ; avec titre,
         // la zone titre dessous fait le même travail.
@@ -8511,7 +8015,7 @@ export component App inherits Window {
         // Épingle premier plan, juste avant les boutons
         // fenêtre sur la même ligne (glyphe redessiné,
         // monochrome si active, musique/mini comprise).
-        // Visible dès que la ligne l'est, accueil compris :
+        // Visible dès que la ligne l'est, sans média compris :
         // sans barre Windows, elle ne doit pas dépendre
         // du titre du média.
         Rectangle {
@@ -8864,7 +8368,7 @@ export component App inherits Window {
     // l'ancêtre des champs, capture-key-pressed voit la
     // touche avant le champ focalisé (chaîne fenêtre ->
     // élément focalisé). Indispensable : la modale est hors
-    // du FocusScope fs (accueil), une touche rejetée par un
+    // du FocusScope fs, une touche rejetée par un
     // champ ne remonte jamais jusqu'à lui (bug prouvé chez
     // Redouane le 18 déc. : Échap sans effet dans le
     // rognage). Échap annule, Tab change de champ, le reste
@@ -8876,7 +8380,7 @@ export component App inherits Window {
         // Fermée = totalement inerte : ni dessinée, ni
         // click-to-focus, ni zone de clic. Sans ce double
         // garde, ce FocusScope plein écran, dernier élément
-        // de la fenêtre, avalait les clics de l'accueil et
+        // de la fenêtre, avalait les clics de l'état vide et
         // des menus chez Redouane le 18 déc. (modale delogo
         // jumelle, même correctif des deux côtés).
         visible: root.crop-shown;
@@ -9146,7 +8650,7 @@ export component App inherits Window {
     // l'ancêtre des champs, capture-key-pressed voit la
     // touche avant le champ focalisé (chaîne fenêtre ->
     // élément focalisé). Indispensable : la modale est hors
-    // du FocusScope fs (accueil), une touche rejetée par un
+    // du FocusScope fs, une touche rejetée par un
     // champ ne remonte jamais jusqu'à lui (bug prouvé chez
     // Redouane le 18 déc. sur le rognage, même pattern ici).
     // Échap annule, Tab change de champ, le reste
@@ -9158,7 +8662,7 @@ export component App inherits Window {
         // Fermée = totalement inerte : ni dessinée, ni
         // click-to-focus, ni zone de clic. Sans ce double
         // garde, ce FocusScope plein écran, dernier élément
-        // de la fenêtre, avalait les clics de l'accueil et
+        // de la fenêtre, avalait les clics de l'état vide et
         // des menus chez Redouane le 18 déc. (vidéo : menus,
         // récents et Ouvrir sans effet, fenêtre OS vivante).
         visible: root.delogo-shown;

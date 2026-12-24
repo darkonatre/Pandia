@@ -9,14 +9,14 @@
 //! pour qu'une touche maintenue ne bascule pas la pause
 //! en rafale. Les touches ne sont enregistrées que
 //! pendant qu'un média est ouvert : sans média, à
-//! l'accueil ou Pandia fermé, elles restent libres pour
+//! l'état vide ou Pandia fermé, elles restent libres pour
 //! les autres programmes (aucun vol de touche). La
 //! désinscription est propre à la fermeture du média,
 //! à la sortie de l'application et même si la boucle
 //! de messages du thread échoue.
 //!
 //! Stop réutilise « Fichier > Fermer » (`fichier.fermer` :
-//! lecture arrêtée, retour accueil, playlist conservée),
+//! lecture arrêtée, retour état vide, playlist conservée),
 //! pas « Lecture > Arrêter » qui efface la playlist :
 //! une touche globale ne doit pas détruire la liste.
 //!

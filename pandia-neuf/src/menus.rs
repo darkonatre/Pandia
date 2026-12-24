@@ -754,7 +754,7 @@ pub fn file_menu_label(path: &str) -> Option<String> {
 /// Le titre stocké n'est-il que le nom de fichier (avec ou
 /// sans extension, points ou espaces) ? L'historique garde
 /// parfois le stem brut « Spider-Man.Brand.New.Day.2026… »
-/// sans `.mkv` : sans cette reconnaissance, l'accueil le
+/// sans `.mkv` : sans cette reconnaissance, l'état vide le
 /// prenait pour un vrai titre et l'affichait tel quel
 /// (capture Redouane 22 déc.). Comparaison normalisée :
 /// minuscules, séparateurs `.`/`_`/espaces retirés.
@@ -788,7 +788,7 @@ pub fn media_menu_label(path: &str, title: Option<&str>) -> Option<String> {
     file_menu_label(path).or_else(|| title.and_then(clean_menu_label))
 }
 
-/// Titre propre de l'accueil (règle 3, mieux qu'IINA qui
+/// Titre propre de l'état vide (règle 3, mieux qu'IINA qui
 /// montre le nom brut) : libellé média nettoyé, puis queue
 /// technique de release coupée au premier marqueur connu
 /// (langue, résolution, source, codec…). Le titre réel
@@ -811,7 +811,7 @@ fn is_duration_token(low: &str) -> bool {
     }
 }
 
-pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
+pub fn clean_media_label(path: &str, title: Option<&str>) -> Option<String> {
     let label = media_menu_label(path, title)?;
     let from_file = title
         .map(|t| title_is_file_name(path, t))
@@ -860,111 +860,6 @@ pub fn home_media_label(path: &str, title: Option<&str>) -> Option<String> {
         kept.push(token);
     }
     clean_menu_label(&kept.join(" ")).or(Some(label))
-}
-
-/// Variante honnête d'un fichier, lue dans son nom :
-/// langue, résolution et source quand ils y sont écrits
-/// (« VFF 1080p WEBRip »), rien d'inventé sinon. Sert à
-/// distinguer deux récents au même titre propre (deux
-/// Clayface 2026 à l'accueil, capture Redouane 22 déc.)
-/// sans réafficher le nom de release brut entier.
-pub fn media_variant_label(path: &str) -> Option<String> {
-    let label = file_menu_label(path)?;
-    let all: Vec<String> = label
-        .split(|c: char| c == ' ' || c == '-')
-        .map(|t| {
-            t.trim_matches(['[', ']', '(', ')', '{', '}'])
-                .to_ascii_lowercase()
-        })
-        .filter(|t| !t.is_empty())
-        .collect();
-    // La variante vit dans la queue technique, après
-    // l'année ou l'épisode quand ils existent : « French
-    // Connection 1971 1080p » ne devient pas un faux VF.
-    // Sans année ni épisode, le premier jeton (début du
-    // titre) est écarté pour la même raison.
-    let boundary = all.iter().position(|t| {
-        (t.len() == 4
-            && t.chars().all(|c| c.is_ascii_digit())
-            && (t.starts_with("19") || t.starts_with("20")))
-            || (t.len() >= 6
-                && t.starts_with('s')
-                && t[1..3].chars().all(|c| c.is_ascii_digit())
-                && t[3..].starts_with('e'))
-    });
-    let tokens: &[String] = match boundary {
-        Some(i) => &all[i + 1..],
-        None if all.len() > 1 => &all[1..],
-        None => &all[..],
-    };
-    let mut parts: Vec<&str> = Vec::new();
-    // Langue : premier marqueur rencontré, casse canonique.
-    for token in tokens {
-        let lang = match token.as_str() {
-            "multi" => Some("MULTi"),
-            "vff" => Some("VFF"),
-            "vostfr" => Some("VOSTFR"),
-            "truefrench" | "french" => Some("VF"),
-            "vf" => Some("VF"),
-            "vo" => Some("VO"),
-            _ => None,
-        };
-        if let Some(lang) = lang {
-            parts.push(lang);
-            break;
-        }
-    }
-    // Résolution : 720p/1080p/2160p… ou 4K/UHD.
-    for token in tokens {
-        let resolution = (token.len() >= 4
-            && token.ends_with('p')
-            && token[..token.len() - 1].chars().all(|c| c.is_ascii_digit()))
-            .then(|| match token.as_str() {
-                "480p" => "480p",
-                "576p" => "576p",
-                "720p" => "720p",
-                "1080p" => "1080p",
-                "1440p" => "1440p",
-                "2160p" => "2160p",
-                _ => "",
-            })
-            .filter(|r| !r.is_empty())
-            .or_else(|| matches!(token.as_str(), "4k" | "uhd").then_some("4K"));
-        if let Some(resolution) = resolution {
-            parts.push(resolution);
-            break;
-        }
-    }
-    // Source : WEB-DL arrive en deux jetons (web + dl).
-    let mut source = None;
-    for (i, token) in tokens.iter().enumerate() {
-        source = match token.as_str() {
-            "webrip" => Some("WEBRip"),
-            "webdl" => Some("WEB-DL"),
-            "web" if tokens.get(i + 1).map(String::as_str) == Some("dl") => {
-                Some("WEB-DL")
-            }
-            "bluray" => Some("BluRay"),
-            "bdrip" => Some("BDRip"),
-            "brrip" => Some("BRRip"),
-            "hdrip" => Some("HDRip"),
-            "dvdrip" => Some("DVDRip"),
-            "hdtv" => Some("HDTV"),
-            "remux" => Some("REMUX"),
-            _ => None,
-        };
-        if source.is_some() {
-            break;
-        }
-    }
-    if let Some(source) = source {
-        parts.push(source);
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join(" "))
-    }
 }
 
 /// Sous-menu dynamique (pistes, chapitres, éléments…) : libellé
@@ -1615,7 +1510,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
             // Sidebar historique (panneau 3) : même liste
             // groupée/recherchable que la fenêtre séparée
             // Maj+Ctrl+H, en panneau latéral pendant le
-            // film comme à l'accueil, sélection clavier
+            // film comme à l'état vide, sélection clavier
             // comprise. Sans média exigé, comme la fenêtre.
             MenuItem::new(
                 "lecture.panneau_historique",
@@ -1640,7 +1535,7 @@ fn menu_lecture(ctx: &MenuContext, media: bool) -> Menu {
 /// et sous-cascade « Supprimer un filtre enregistré » si la
 /// liste n'est pas vide. Liste vide = placeholder grisé
 /// honnête. Appliquer exige média + libmpv ; supprimer est
-/// un geste local, possible même à l'accueil. Les ids sont
+/// un geste local, possible même à l'état vide. Les ids sont
 /// positionnels (`.N`, bornés par le registre actions.rs),
 /// la clé stable suit le nom du filtre si la liste bouge
 /// menu ouvert.
@@ -2645,7 +2540,7 @@ mod tests {
         let menus = build_menus(&media_ctx());
         // Coller est la seule entrée Édition réelle
         // (presse-papiers façon IINA), même sans média :
-        // c'est le geste d'accueil. Tout le reste du menu
+        // c'est le geste d'état vide. Tout le reste du menu
         // Édition et le menu Plugin restent grisés.
         assert!(item(&menus, "edition.coller").enabled);
         let sans_media = build_menus(&MenuContext::default());
@@ -2713,7 +2608,7 @@ mod tests {
         let entry = item(&menus, "video.verrouiller_aspect");
         assert!(entry.enabled);
         assert_eq!(entry.checked, Some(true));
-        // Accueil : grisé, jamais activable à vide.
+        // État vide : grisé, jamais activable à vide.
         let menus = build_menus(&MenuContext::default());
         assert!(!item(&menus, "video.verrouiller_aspect").enabled);
         // Audio seul (aucune piste vidéo, mode musique) :
@@ -2739,7 +2634,7 @@ mod tests {
         assert!(entry.enabled);
         assert_eq!(entry.label, "Ajuster la fenêtre à la vidéo");
         assert_eq!(entry.checked, None);
-        // Accueil, audio seul, musique, mini, plein écran,
+        // État vide, audio seul, musique, mini, plein écran,
         // taille vidéo inconnue : grisé, jamais mort.
         let menus = build_menus(&MenuContext::default());
         assert!(!item(&menus, "video.ajuster_fenetre_video").enabled);
@@ -2782,7 +2677,7 @@ mod tests {
             item(&menus, "video.rognage.personnalise").checked,
             Some(false)
         );
-        // Accueil, audio seul et mode musique : grisé (pas de
+        // État vide, audio seul et mode musique : grisé (pas de
         // dimensions source à rogner), jamais activable à vide.
         let menus = build_menus(&MenuContext::default());
         assert!(!item(&menus, "video.rognage.personnalise").enabled);
@@ -2811,7 +2706,7 @@ mod tests {
         let entry = item(&menus, "video.delogo");
         assert!(entry.enabled);
         assert_eq!(entry.checked, Some(true));
-        // Accueil, audio seul et mode musique : grisé (pas de
+        // État vide, audio seul et mode musique : grisé (pas de
         // dimensions source), jamais activable à vide, même
         // si un delogo traîne dans la chaîne de session.
         let menus = build_menus(&MenuContext::default());
@@ -3088,17 +2983,17 @@ mod tests {
             media_menu_label("/x/film.mkv", Some("")).as_deref(),
             Some("film")
         );
-        // Accueil : queue technique coupée, année/épisode
+        // Titre propre : queue technique coupée, année/épisode
         // gardés, vrai titre jamais tronqué.
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv",
                 Some("Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv"),
             ).as_deref(),
             Some("Clayface 2026")
         );
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 "/x/Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune.mkv",
                 None,
             ).as_deref(),
@@ -3107,38 +3002,38 @@ mod tests {
         // Titre historique = stem brut sans extension :
         // reconnu comme nom de fichier, pas vrai titre.
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 r"D:\dev\multimedia\Spider-Man.Brand.New.Day.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv",
                 Some("Spider-Man.Brand.New.Day.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC"),
             ).as_deref(),
             Some("Spider-Man Brand New Day 2026")
         );
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 r"D:\dev\multimedia\Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune.mkv",
                 Some("Hunter.x.Hunter.2011.S01E03.Rivals.x.In.x.Survival.REPACK.1080p.CR.WEB-DL.DUAL.DDP2.0.H.264-Kitsune"),
             ).as_deref(),
             Some("Hunter x Hunter 2011 S01E03 Rivals x In x Survival")
         );
         assert_eq!(
-            home_media_label("/x/film.mkv", Some("Multi le film")).as_deref(),
+            clean_media_label("/x/film.mkv", Some("Multi le film")).as_deref(),
             Some("Multi le film")
         );
         // Durée collée au nom : coupée comme la queue
         // technique, titre propre seul.
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 r"D:\Films\Clayface.2026.1h48min.MULTi.1080p.WEBRip.mkv",
                 None,
             ).as_deref(),
             Some("Clayface 2026")
         );
         assert_eq!(
-            home_media_label("/x/Mon Film 108min 1080p.mkv", None).as_deref(),
+            clean_media_label("/x/Mon Film 108min 1080p.mkv", None).as_deref(),
             Some("Mon Film")
         );
         assert_eq!(
-            home_media_label(
+            clean_media_label(
                 r"D:\Films\Clayface.2026.MULTi.1080p.WEBRip.mkv",
                 Some("Clayface 2026 1h48min"),
             ).as_deref(),
@@ -3146,41 +3041,14 @@ mod tests {
         );
         // Vrai mot ressemblant : jamais coupé.
         assert_eq!(
-            home_media_label("/x/Min le film.mkv", None).as_deref(),
+            clean_media_label("/x/Min le film.mkv", None).as_deref(),
             Some("Min le film")
         );
         assert_eq!(
-            home_media_label("/x/Gerudo Valley - The Legend of Zelda Ocarina Of Time.mp3", None)
+            clean_media_label("/x/Gerudo Valley - The Legend of Zelda Ocarina Of Time.mp3", None)
                 .as_deref(),
             Some("Gerudo Valley - The Legend of Zelda Ocarina Of Time")
         );
-    }
-
-    #[test]
-    fn variante_fichier_honnete() {
-        assert_eq!(
-            media_variant_label(
-                r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.10bits.EAC3.5.1.AV1-MonoDiSC.mkv"
-            ).as_deref(),
-            Some("MULTi 1080p WEBRip"));
-        assert_eq!(
-            media_variant_label("/x/Hunter.2011.1080p.CR.WEB-DL.DUAL.H.264-Kitsune.mkv")
-                .as_deref(),
-            Some("1080p WEB-DL"));
-        assert_eq!(
-            media_variant_label("/x/Film.2024.2160p.BluRay.REMUX.mkv").as_deref(),
-            Some("2160p BluRay"));
-        // Rien d'écrit dans le nom : rien d'inventé.
-        assert_eq!(media_variant_label("/x/Gerudo Valley.mp3"), None);
-        assert_eq!(media_variant_label("/x/Film 2024.mkv"), None);
-        // Crochets et WEBDL sans tiret reconnus.
-        assert_eq!(
-            media_variant_label("/x/Film.2024.[1080p].WEBDL.mkv").as_deref(),
-            Some("1080p WEB-DL"));
-        // Mot du titre avant l'année : pas un faux marqueur.
-        assert_eq!(
-            media_variant_label("/x/French.Connection.1971.1080p.BluRay.mkv").as_deref(),
-            Some("1080p BluRay"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Coller façon IINA : l'accueil (et la fenêtre de
+//! Coller façon IINA : l'état vide (et la fenêtre de
 //! lecture) accepte le presse-papiers — fichiers copiés
 //! dans l'Explorateur, chemins copiés en texte, adresse
 //! de flux. Le contenu collé suit exactement le même

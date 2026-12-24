@@ -29,7 +29,7 @@
 //!   devient la nouvelle référence et une fenêtre immobile
 //!   ne reçoit jamais de correction répétée.
 //! - Suspension propre, sans se battre : plein écran,
-//!   maximisé, mini/PiP, fenêtre réduite, accueil ou audio
+//!   maximisé, mini/PiP, fenêtre réduite, état vide ou audio
 //!   seul. Pendant la suspension on suit la taille sans
 //!   corriger ; à la sortie, le premier cycle ne fait que
 //!   reprendre la référence (le retour du plein écran ou
@@ -229,7 +229,7 @@ pub struct Suspension {
     pub maximized: bool,
     pub mini_or_pip: bool,
     pub minimized: bool,
-    /// Accueil, aucun média, ou audio seul / mode musique :
+    /// État vide, aucun média, ou audio seul / mode musique :
     /// pas de forme de film à garder.
     pub no_video: bool,
 }
@@ -382,7 +382,7 @@ impl AspectLock {
         }
         if suspension.is_suspended() {
             // Suivre sans corriger : ni plein écran, ni
-            // maximisé, ni mini/PiP, ni accueil/audio.
+            // maximisé, ni mini/PiP, ni état vide/audio.
             self.baseline = Some(current);
             self.expected = None;
             self.was_suspended = true;

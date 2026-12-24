@@ -33,7 +33,7 @@
 //! indisponible (échec WinRT, hors Windows) : repli
 //! honnête sur les touches média globales existantes,
 //! qui continuent de piloter Pandia média ouvert.
-//! Sans média, à l'accueil ou Pandia fermé : SMTC
+//! Sans média, à l'état vide ou Pandia fermé : SMTC
 //! désactivé (`IsEnabled` faux, statut fermé), touches
 //! libres pour les autres programmes.
 //!
@@ -1181,7 +1181,7 @@ mod win {
                 }
                 // Désactivé tant qu'aucun média n'est
                 // publié : l'overlay ne montre pas un
-                // Pandia vide à l'accueil.
+                // Pandia vide à l'état vide.
                 let _ = (vtbl::<SmtcVtbl>(smtc).set_is_enabled)(smtc, false);
                 Some(Inner {
                     smtc,

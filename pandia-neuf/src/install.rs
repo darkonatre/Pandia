@@ -528,7 +528,7 @@ const INSTALL_FILES: &[InstallFile] = &[
         source_name: PANDA_PNG,
         dest_name: PANDA_PNG,
         required: false,
-        role_fr: "panda détouré (accueil, écran de mise à jour)",
+        role_fr: "panda détouré (état vide, écran de mise à jour)",
     },
     InstallFile {
         source_name: "uninstall.ps1",
@@ -1540,7 +1540,7 @@ pub fn pip_geometry(work: Rect, aspect: f32, corner: Corner) -> Rect {
     anchored(work, w, h, corner, 16.0)
 }
 
-/// Rectangle centré (accueil, écran de mise à jour).
+/// Rectangle centré (état vide, écran de mise à jour).
 pub fn centered_rect(work: Rect, w: f32, h: f32) -> Rect {
     let w = w.min(work.w.max(0.0)).max(0.0);
     let h = h.min(work.h.max(0.0)).max(0.0);

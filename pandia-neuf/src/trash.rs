@@ -6,7 +6,7 @@
 //! - logique pure testable : éligibilité (fichier local
 //!   existant en cours seulement), message de confirmation
 //!   nommant le fichier, plan d'après-suppression (élément
-//!   suivant ou accueil) ;
+//!   suivant ou état vide) ;
 //! - déplacement réel : Windows `SHFileOperationW` avec
 //!   `FOF_ALLOWUNDO` (corbeille, récupérable), chargé
 //!   dynamiquement depuis `shell32.dll` comme les autres
@@ -1076,7 +1076,7 @@ pub struct AfterDeletePlan {
     /// Windows, casse et séparateurs ignorés).
     pub remaining: Vec<String>,
     /// Indice dans `remaining` du premier élément après le
-    /// fichier supprimé ; `None` = accueil propre, même
+    /// fichier supprimé ; `None` = état vide propre, même
     /// s'il reste des éléments avant (on ne reboucle pas).
     pub next_index: Option<usize>,
     pub next_path: Option<String>,
@@ -2350,7 +2350,7 @@ mod tests {
         assert_eq!(plan.next_index, Some(1));
         assert_eq!(plan.next_path.as_deref(), Some(r"D:\ep3.mkv"));
 
-        // Dernier supprimé : accueil propre, pas de rebouclage
+        // Dernier supprimé : état vide propre, pas de rebouclage
         // sur ep1 même s'il reste dans la liste.
         let plan = plan_after_delete(&pl, r"D:\ep3.mkv");
         assert_eq!(plan.remaining, paths(&[r"D:\ep1.mkv", r"D:\ep2.mkv"]));
@@ -2372,7 +2372,7 @@ mod tests {
         assert_eq!(plan.next_index, Some(0));
 
         // Fichier courant absent de la playlist (divergence) :
-        // liste intacte, aucun suivant inventé, accueil.
+        // liste intacte, aucun suivant inventé, état vide.
         let pl = paths(&[r"D:\ep1.mkv"]);
         let plan = plan_after_delete(&pl, r"D:\hors-liste.mkv");
         assert_eq!(plan.remaining, pl);

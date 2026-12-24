@@ -7,7 +7,7 @@
 //! saccade).
 
 pub const ACCENT: u32 = 0xf2f2f2;
-pub const SURFACE: u32 = 0x1c1c1e; // fond fenêtre / accueil
+pub const SURFACE: u32 = 0x1c1c1e; // fond fenêtre / état vide
 pub const OSC_BG_ALPHA: f32 = 0.72;
 pub const TEXT: u32 = 0xffffff;
 
@@ -134,7 +134,7 @@ pub const TEXT_SECONDARY: u32 = 0xaeaeb2;
 /// relevée.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnimElement {
-    /// Barre OSC + titre fin + barre de menus + accueil :
+    /// Barre OSC + titre fin + barre de menus + état vide :
     /// fondu alpha 250 ms, pas de glissement (relevé).
     OscTitle,
     /// Sidebar (playlist/chapitres, réglages rapides,
@@ -147,7 +147,7 @@ pub enum AnimElement {
     SidebarTabs,
     /// Mini contrôles ↔ titre, pilule volume : fondu 200 ms
     /// (relevé). Aussi : bulle seek, glyphes lecture/pause,
-    /// reprise accueil.
+    /// reprise état vide.
     Controls,
     /// Menu/popover : natif macOS, durée inconnue,
     /// adaptation 200 ms (= Controls).
@@ -620,16 +620,15 @@ mod tests {
         // Régression vécue chez Redouane 18 déc. : ../assets/panda.png
         // existait en local Muse, jamais poussé, compilation cassée
         // chez lui. Le panda détouré vit dans ui/assets de ce crate.
-        // Onze usages : accueil (en-tête, carte Reprendre
-        // sans image et avec vraie image), audio/musique,
-        // inspecteur,
+        // Neuf usages : état vide sans média,
+        // audio/musique, inspecteur,
         // fenêtre À propos, fenêtre historique, fenêtre
         // Réglages, fenêtre Journal, bandeau mise à jour,
         // progression de téléchargement réseau — même
         // image. Plus dans la barre haute : titre centré
         // façon IINA sans panda (test écran 23 déc. 2026).
         assert!(!UI.contains("../assets/panda.png"));
-        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 11);
+        assert_eq!(UI.matches("@image-url(\"assets/panda_transparent.png\")").count(), 9);
         // Autonomie : un clone frais compile sans avoir
         // construit l'ancien lecteur rust/ (build.rs
         // matérialise le PNG depuis ce texte versionné).
@@ -642,13 +641,14 @@ mod tests {
     fn echelle_typographique_stricte() {
         // Fluent WinUI 3 : Body 14 (compact 13), Caption
         // plancher 12, sous-titres 14, panneaux 16–20,
-        // accueil 28. Exceptions 9–10 graduations et
-        // monogrammes décoratifs 72/44. Toute autre taille
+        // titre d'état vide Nami 16, À propos 28.
+        // Exceptions 9–10
+        // graduations. Toute autre taille
         // littérale dans font-size est refusée, graisses
         // 400/600/700 seulement (pas de 500). Les tokens
         // Palette.font-* portent l'échelle, les expressions
         // root./min(/max( sont relues à leurs littéraux.
-        const TAILLES: [i64; 10] = [9, 10, 12, 13, 14, 18, 20, 28, 44, 72];
+        const TAILLES: [i64; 9] = [9, 10, 12, 13, 14, 16, 18, 20, 28];
         for (n, line) in UI.lines().enumerate() {
             if let Some(pos) = line.find("font-size:") {
                 let expr = &line[pos + "font-size:".len()..];
@@ -791,12 +791,10 @@ mod tests {
             // cascade) : zones et liste coupées quand fermés.
             "enabled: root.open",
             "enabled: root.open",
-            "interactive: !root.has-media",
             "interactive: root.open",
             "interactive: root.open",
             "content-height: root.open ?",
             "content-height: root.open ?",
-            "content-height: root.has-media ? 0px :",
         ] {
             assert!(UI.contains(requis), "garde clics absente : {requis}");
         }
@@ -985,7 +983,7 @@ mod tests {
         }
         // Fonds bloquants : sidebar, menu et les trois modales
         // consomment leurs clics (sinon pause vidéo / bouton
-        // d'accueil déclenché à travers le fondu).
+        // d'état vide déclenché à travers le fondu).
         assert!(ui.contains("enabled: root.open;\n        // Clic dans le vide du panneau : il devient le"));
         // Fond bloquant des panneaux de menu (MenuPanel) :
         // clic droit bloqué dans le panneau, survol = réveil.

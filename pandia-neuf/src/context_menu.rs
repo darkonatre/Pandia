@@ -12,7 +12,7 @@
 //! La géométrie est bornée dans la fenêtre : le panneau
 //! s'ouvre au point du clic, décalé vers l'intérieur près des
 //! bords, jamais hors écran. La garde d'ouverture refuse
-//! l'accueil (pas de média) et toute modale ouverte : le clic
+//! l'état vide (pas de média) et toute modale ouverte : le clic
 //! droit ne doit ni traverser une modale ni mettre en pause.
 
 use crate::menus::{find_item, Menu, MenuContext, MenuItem};
@@ -55,14 +55,11 @@ pub const TITLE_PATH_MENU_ID: &str = "contexte-titre";
 pub const OPEN_TITLE_PATH_SENTINEL: &str = "contexte-titre-ouvrir";
 
 /// Surface dont vient la ligne visée par le clic droit :
-/// sidebar playlist, sidebar/fenêtre historique, ou
-/// récents de l'accueil (même liste que l'historique,
-/// panneau fermé, aucun média).
+/// sidebar playlist ou sidebar/fenêtre historique.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowKind {
     Playlist,
     History,
-    Home,
 }
 
 impl RowKind {
@@ -87,8 +84,6 @@ impl RowKind {
             (Self::Playlist, _) => "Playlist",
             (Self::History, true) => "History",
             (Self::History, false) => "Historique",
-            (Self::Home, true) => "Recents",
-            (Self::Home, false) => "Récents",
         }
     }
 }
@@ -266,7 +261,6 @@ impl RowTarget {
         // Playlist, ou historique), même si l'autre famille
         // est ouverte et focalisée à côté.
         (match self.kind {
-            RowKind::Home => !panels.any_open(),
             RowKind::Playlist => {
                 panels.playlist_open && playlist_tab == 0
             }
@@ -916,7 +910,7 @@ pub fn row_menu_lang(
                 play_next_selected, browser_enabled, subtitles,
                 favorite, lang_en)
         }
-        RowKind::History | RowKind::Home => history_row_menu_lang(
+        RowKind::History => history_row_menu_lang(
             index, count, trash_enabled, is_stream,
             browser_enabled, kind.title_lang(lang_en), lang_en),
     }
@@ -925,7 +919,7 @@ pub fn row_menu_lang(
 /// Le clic droit sur une ligne doit-il ouvrir son menu ?
 /// Seulement playlist/historique et aucune modale ouverte :
 /// contrairement à la vidéo, aucun média n'est exigé
-/// (l'historique s'ouvre depuis l'accueil), et le clic ne
+/// (l'historique s'ouvre sans média), et le clic ne
 /// met jamais en pause.
 pub fn should_open_row_context(
     panel: i32,
@@ -938,24 +932,12 @@ pub fn should_open_row_context(
     RowKind::for_panel(panel, tab)
 }
 
-/// Le clic droit sur un récent de l'accueil doit-il
-/// ouvrir son menu ? Accueil seul (aucun média), aucune
-/// modale : pendant un film les récents sont masqués et
-/// un callback périmé n'ouvre rien.
-pub fn should_open_home_context(
-    has_media: bool,
-    modal_open: bool,
-) -> bool {
-    !has_media && !modal_open
-}
-
 /// Cible du menu contextuel ouvert au clavier (Maj+F10 ou
 /// touche Menu, convention Windows) : la ligne sélectionnée
 /// quand il y en a une, sinon la vidéo en cours, sinon rien
 /// (F10 seul garde alors la barre de menus).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyboardContextTarget {
-    Home(usize),
     Playlist(usize),
     /// Ligne affichée de la sidebar historique (en-têtes
     /// de groupe compris dans le compte) : le callback de
@@ -966,8 +948,8 @@ pub enum KeyboardContextTarget {
 }
 
 /// Décision pure Maj+F10 / touche Menu. Priorité à la
-/// surface visible : récent sélectionné à l'accueil,
-/// sélection (ou élément courant) dans la sidebar playlist
+/// surface visible : sélection (ou élément courant)
+/// dans la sidebar playlist
 /// ouverte, entrée sélectionnée dans la sidebar
 /// historique ouverte, puis vidéo panneau fermé seulement.
 /// Aucune modale ne doit être ouverte ; sidebar historique
@@ -979,16 +961,12 @@ pub fn keyboard_context_target(
     panel: i32,
     tab: i32,
     modal_open: bool,
-    home_selected: Option<usize>,
     playlist_selected: Option<usize>,
     playlist_current: Option<usize>,
     history_selected_row: Option<usize>,
 ) -> Option<KeyboardContextTarget> {
     if modal_open {
         return None;
-    }
-    if !has_media && panel == 0 {
-        return home_selected.map(KeyboardContextTarget::Home);
     }
     if panel == 1 && tab == 0 {
         return playlist_selected
@@ -1030,10 +1008,6 @@ pub fn keyboard_context_anchor(
         0.0
     };
     match target {
-        KeyboardContextTarget::Home(index) => (
-            clamp(64.0, w),
-            clamp(176.0 + index as f32 * 32.0, h),
-        ),
         KeyboardContextTarget::Playlist(index) => {
             (clamp(panel_x + 48.0, w), clamp(128.0 + index as f32 * 36.0, h))
         }
@@ -2461,28 +2435,20 @@ mod tests {
         // non : valide tant que l'historique est ouvert.
         assert!(histo.still_valid(dual(true, 3, 1), 0, &liste));
         assert!(!histo.still_valid(dual(true, 0, 1), 0, &liste));
-        // Accueil : panneau fermé seulement, aucun média,
-        // aucune modale.
-        assert!(should_open_home_context(false, false));
-        assert!(!should_open_home_context(true, false));
-        assert!(!should_open_home_context(false, true));
-        // Maj+F10 / touche Menu : ligne sélectionnée
-        // d'abord, vidéo ensuite, modale = rien.
+        // État vide sans média, panneau fermé : aucun
+        // menu de ligne (accueil supprimé), Maj+F10 ne
+        // vise rien.
         assert_eq!(
             keyboard_context_target(
-                false, 0, 0, false, Some(2), None, None, None),
-            Some(KeyboardContextTarget::Home(2)));
-        assert_eq!(
-            keyboard_context_target(
-                false, 0, 0, false, None, None, None, None),
+                false, 0, 0, false, None, None, None),
             None);
         assert_eq!(
             keyboard_context_target(
-                true, 1, 0, false, None, Some(3), Some(1), None),
+                true, 1, 0, false, Some(3), Some(1), None),
             Some(KeyboardContextTarget::Playlist(3)));
         assert_eq!(
             keyboard_context_target(
-                true, 1, 0, false, None, None, Some(1), None),
+                true, 1, 0, false, None, Some(1), None),
             Some(KeyboardContextTarget::Playlist(1)));
         // Historique sidebar : l'entrée sélectionnée
         // (ligne affichée) ouvre son menu, avec ou sans
@@ -2491,31 +2457,31 @@ mod tests {
         // périmée ne fuit pas dans l'historique.
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, false, None, Some(3), None, Some(4)),
+                true, 3, 0, false, Some(3), None, Some(4)),
             Some(KeyboardContextTarget::History(4)));
         assert_eq!(
             keyboard_context_target(
-                false, 3, 0, false, Some(2), None, None, Some(1)),
+                false, 3, 0, false, None, None, Some(1)),
             Some(KeyboardContextTarget::History(1)));
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, false, None, Some(3), None, None),
+                true, 3, 0, false, Some(3), None, None),
             None);
         assert_eq!(
             keyboard_context_target(
-                true, 3, 0, true, None, None, None, Some(1)),
+                true, 3, 0, true, None, None, Some(1)),
             None);
         assert_eq!(
             keyboard_context_target(
-                true, 1, 0, false, None, None, None, Some(1)),
+                true, 1, 0, false, None, None, Some(1)),
             None);
         assert_eq!(
             keyboard_context_target(
-                true, 0, 0, false, None, None, None, Some(1)),
+                true, 0, 0, false, None, None, Some(1)),
             Some(KeyboardContextTarget::Video));
         assert_eq!(
             keyboard_context_target(
-                true, 0, 0, true, None, None, None, None),
+                true, 0, 0, true, None, None, None),
             None);
         // Playlist à droite (x 440) : ancre dans sa colonne.
         let (x, y) = keyboard_context_anchor(
@@ -2537,21 +2503,6 @@ mod tests {
         let (x, y) = keyboard_context_anchor(
             KeyboardContextTarget::Video, f32::NAN, f32::INFINITY, f32::NAN);
         assert!(x.is_finite() && y.is_finite());
-        let accueil = RowTarget {
-            kind: RowKind::Home,
-            index: 0,
-            identity: "D:/a.mkv".into(),
-            snapshot: liste.clone(),
-            subtitles: RowSubtitles::default(),
-        };
-        let dual = |playlist_open, settings_panel, focus| {
-            crate::layout::DualPanels {
-                playlist_open, settings_panel, focus,
-            }
-        };
-        assert!(accueil.still_valid(dual(false, 0, 0), 0, &liste));
-        assert!(!accueil.still_valid(dual(false, 3, 3), 0, &liste));
-        assert!(!accueil.still_valid(dual(true, 0, 1), 0, &liste));
     }
 
     #[test]
@@ -2930,12 +2881,6 @@ mod tests {
         assert_eq!(labels, ["Open", "Open in New Window",
             "Open in Browser", "Copy Address",
             "Remove from History"]);
-        let recents = row_menu_lang(
-            RowKind::Home, 0, 1, None, false, 1, true, true,
-            true, false, None, false, &RowSubtitles::default(), false, true)
-            .unwrap();
-        assert_eq!(recents.label, "Recents");
-
         let target = title_path_target_lang(
             "C:\\Films\\Mon Film.mkv", true).unwrap();
         assert_eq!(target.title_lang(true), "File Path");

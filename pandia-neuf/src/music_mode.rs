@@ -19,7 +19,7 @@
 //!   carré, mais si le morceau suivant est un film, on
 //!   revient à la fenêtre film d'avant quand il y en avait
 //!   une, sinon à une fenêtre film par défaut — jamais au
-//!   petit format d'accueil pour regarder un film ;
+//!   petit format d'état vide pour regarder un film ;
 //! - sortie manuelle pendant un MP3 : retour exact, et les
 //!   morceaux audio suivants restent en grande fenêtre
 //!   (choix de l'utilisateur respecté) jusqu'au prochain
@@ -46,12 +46,12 @@
 //!   ease-in-out (durée du glissement sidebar relevée au
 //!   cahier, courbe d'adaptation Windows nommée, la durée
 //!   système macOS du cadre n'étant pas écrite) ; le
-//!   glisser du bord, le recadrage externe et l'accueil
+//!   glisser du bord, le recadrage externe et l'état vide
 //!   restent instantanés, réglage Animations coupé aussi ;
 //!   déplacée à la main pendant le trajet, la fenêtre suit
 //!   la main (arrivée décalée du même delta, taille exacte
 //!   de la présentation gardée) au lieu d'être ramenée ;
-//! - fermeture/arrêt/erreur : retour accueil, tout état
+//! - fermeture/arrêt/erreur : retour état vide, tout état
 //!   musique/mini oublié sauf la hauteur préférée (un
 //!   réglage), premier plan rendu au réglage utilisateur.
 //!
@@ -272,7 +272,7 @@ fn displayed_playlist_height_for(size: f32, preferred: f32, work_h: f32) -> f32 
     }
 }
 /// Fenêtre film par défaut quand la musique automatique
-/// venait de l'accueil et qu'un film suit le morceau.
+/// venait de l'état vide et qu'un film suit le morceau.
 pub const DEFAULT_VIDEO_W: f32 = 1280.0;
 pub const DEFAULT_VIDEO_H: f32 = 720.0;
 /// Attente maximale (cycles de minuterie de 100 ms) de la
@@ -459,8 +459,8 @@ fn clamp_full(rect: WindowRect, work: WindowRect) -> WindowRect {
 }
 
 /// Fenêtre film par défaut centrée sur le carré musique
-/// (le film suivant un MP3 ouvert depuis l'accueil ne
-/// revient pas au format d'accueil), recadrée dans la zone.
+/// (le film suivant un MP3 ouvert depuis l'état vide ne
+/// revient pas au format d'état vide), recadrée dans la zone.
 fn default_video_rect(around: WindowRect, work: WindowRect) -> WindowRect {
     let cx = around.x + around.w / 2.0;
     let cy = around.y + around.h / 2.0;
@@ -496,7 +496,7 @@ struct SavedWindow {
     maximized: bool,
     /// Vrai si c'était une fenêtre de lecture (film en
     /// cours) : un film suivant un MP3 y revient. Faux pour
-    /// l'accueil : un film suivant part en taille film par
+    /// l'état vide : un film suivant part en taille film par
     /// défaut, mais une sortie manuelle pendant le MP3
     /// revient quand même exactement ici.
     was_media_window: bool,
@@ -520,7 +520,7 @@ pub enum WindowAction {
     /// Restaurer exactement ce rectangle, puis re-maximiser
     /// si `maximized` (état d'avant la musique retrouvé).
     Restore { rect: WindowRect, maximized: bool },
-    /// Retour accueil (taille d'accueil gérée par l'appelant,
+    /// Retour état vide (taille d'état vide gérée par l'appelant,
     /// contraintes et premier plan rendus à la normale).
     Welcome,
     /// Sortir du plein écran ; la capture de la géométrie
@@ -543,7 +543,7 @@ pub struct Transition {
     /// (entrée/sortie musique, dépliage/repli, mini, hauteur
     /// explicite), faux pour ce qui suit déjà le pointeur
     /// (aperçu du glisser), le recadrage externe et
-    /// l'accueil. Le réglage Animations et les états
+    /// l'état vide. Le réglage Animations et les états
     /// système tranchent ensuite dans `main.rs`.
     pub animate: bool,
 }
@@ -944,7 +944,7 @@ impl MusicMode {
     /// suivant, dépôt, instance unique). `audio` = fichier
     /// audio d'après son extension ; `had_media` = un média
     /// jouait déjà avant celui-ci (fenêtre de lecture ou
-    /// accueil). Ne casse jamais un film : un film ne fait
+    /// état vide). Ne casse jamais un film : un film ne fait
     /// sortir que d'une musique automatique, et seulement
     /// vers la fenêtre film d'avant ou le défaut film.
     pub fn on_media(
@@ -1015,8 +1015,8 @@ impl MusicMode {
                 self.exit_to_saved(ctx, None)
             }
             _ => {
-                // Venue de l'accueil : fenêtre film par
-                // défaut centrée sur le carré, pas l'accueil.
+                // Venue de l'état vide : fenêtre film par
+                // défaut centrée sur le carré, pas l'état vide.
                 let around = self.music_rect.unwrap_or(ctx.current);
                 self.active = false;
                 self.origin = None;
@@ -1483,7 +1483,7 @@ impl MusicMode {
     }
 
     /// Fermeture du média (Fermer, Arrêter, erreur, playlist
-    /// vidée) : retour accueil, aucun état musique/mini ne
+    /// vidée) : retour état vide, aucun état musique/mini ne
     /// survit pour piéger l'ouverture suivante. Seule la
     /// hauteur préférée de la liste survit : c'est un
     /// réglage, pas un état de présentation.
@@ -1807,13 +1807,13 @@ mod tests {
     }
 
     #[test]
-    fn mp3_auto_depuis_accueil_puis_film_en_taille_film() {
+    fn mp3_auto_depuis_etat_vide_puis_film_en_taille_film() {
         let mut music = MusicMode::new();
         let rect = square(music.on_media(true, false, &ctx(WELCOME)));
         assert_eq!((rect.w, rect.h), (300.0, 300.0));
         // Morceau suivant : rien ne bouge.
         assert_eq!(music.on_media(true, true, &ctx(rect)).action, WindowAction::None);
-        // Film suivant : fenêtre film par défaut, pas l'accueil.
+        // Film suivant : fenêtre film par défaut, pas l'état vide.
         let back = music.on_media(false, true, &ctx(rect));
         match back.action {
             WindowAction::Restore { rect, maximized } => {
@@ -2059,7 +2059,7 @@ mod tests {
         assert_eq!(music.on_close().action, WindowAction::Welcome);
         assert!(!music.is_active() && !music.is_mini());
         assert!(!music.effective_always_on_top(false));
-        // Réouverture MP3 depuis l'accueil : automatique à
+        // Réouverture MP3 depuis l'état vide : automatique à
         // nouveau, aucun refus fantôme.
         let rect = square(music.on_media(true, false, &ctx(WELCOME)));
         assert_eq!((rect.w, rect.h), (300.0, 300.0));
@@ -2673,7 +2673,7 @@ mod tests {
     #[test]
     fn bascules_discretes_animees_glisser_instantane() {
         // Entrée, dépliage, repli, mini, retour : glissés.
-        // Aperçu du glisser du bord et accueil : instantanés.
+        // Aperçu du glisser du bord et état vide : instantanés.
         let mut music = MusicMode::new();
         let enter = music.toggle_manual(true, false, &ctx(FILM));
         assert!(enter.animate);
@@ -2692,7 +2692,7 @@ mod tests {
         assert!(mini.animate);
         let back = music.toggle_mini(&ctx(WindowRect::new(rect.x, rect.y, 300.0, 200.0)));
         assert!(back.animate);
-        assert!(!music.on_close().animate, "accueil instantané");
+        assert!(!music.on_close().animate, "état vide instantané");
     }
 
     #[test]

@@ -30,26 +30,6 @@ pub struct PlaylistItem {
     pub title: String,
     /// Durée en secondes, `None` si inconnue (pas encore sondée).
     pub duration_secs: Option<f64>,
-    /// Groupe IPTV de la source propre à l'utilisateur.
-    pub group: Option<String>,
-    /// Source nommée de l'utilisateur (nom de sa liste
-    /// importée), affichée dans l'en-tête de tronçon.
-    pub source: Option<String>,
-    /// Logo IPTV annoncé par la liste utilisateur,
-    /// assaini, jamais téléchargé (pastille initiale).
-    pub logo: Option<String>,
-    /// En-têtes HTTP propres à cette chaîne (liste de
-    /// l'utilisateur), posés par fichier dans libmpv.
-    /// Jamais affichés ni journalisés (voir
-    /// `launch::HttpHeaders`, `Debug` redacté).
-    pub headers: crate::launch::HttpHeaders,
-    /// Les en-têtes du modèle ne sont pas encore dans
-    /// l'entrée libmpv miroir (complétés après coup par
-    /// un réimport) : la prochaine lecture de cet
-    /// élément doit reconstruire la playlist libmpv au
-    /// lieu d'un simple `playlist-play-index`, sinon la
-    /// chaîne partirait sans ses en-têtes.
-    pub headers_not_in_mpv: bool,
     /// Fichier local absent (import de liste, disparition
     /// depuis l'ajout) : entrée gardée visible grisée
     /// façon IINA, non lisible, retirable. Une adresse
@@ -73,7 +53,7 @@ impl PlaylistItem {
             title
         };
         let duration_secs = duration_secs.filter(|d| d.is_finite() && *d >= 0.0);
-        Self { path, title, duration_secs, group: None, source: None, logo: None, headers: crate::launch::HttpHeaders::default(), headers_not_in_mpv: false, missing: false }
+        Self { path, title, duration_secs, missing: false }
     }
 }
 
@@ -323,32 +303,6 @@ impl Playlist {
                 true
             }
             None => false,
-        }
-    }
-
-    /// Les en-têtes de cet élément attendent-ils une
-    /// resynchronisation libmpv ? (voir le champ)
-    pub fn headers_not_in_mpv(&self, index: usize) -> bool {
-        self.items.get(index)
-            .is_some_and(|item| item.headers_not_in_mpv)
-    }
-
-    /// Marque les en-têtes d'un élément comme présents
-    /// dans libmpv (réinsertion réussie).
-    pub fn mark_headers_in_mpv(&mut self, index: usize) {
-        if let Some(item) = self.items.get_mut(index) {
-            item.logo = item.logo.as_deref()
-            .and_then(crate::launch::sanitize_logo_url);
-        item.headers_not_in_mpv = false;
-        }
-    }
-
-    /// Marque tous les en-têtes comme présents dans
-    /// libmpv (playlist reconstruite avec options par
-    /// fichier pour chaque élément).
-    pub fn mark_all_headers_in_mpv(&mut self) {
-        for item in &mut self.items {
-            item.headers_not_in_mpv = false;
         }
     }
 
@@ -628,7 +582,7 @@ impl Playlist {
     /// Courant, ordre d'origine du mélange et sélection
     /// suivent les règles de [`Playlist::remove_matching`] ;
     /// l'appelant impose ensuite son plan de lecture
-    /// (suivant lisible ou accueil) si le courant partait.
+    /// (suivant lisible ou état vide) si le courant partait.
     pub fn remove_selected(&mut self) -> Vec<PlaylistItem> {
         if !self.has_selection() {
             return Vec::new();
@@ -646,23 +600,10 @@ impl Playlist {
 
     /// Ajoute un élément en fin de liste. Renvoie `false` (sans rien
     /// changer) si le chemin est déjà présent.
-    pub fn add(&mut self, mut item: PlaylistItem) -> bool {
+    pub fn add(&mut self, item: PlaylistItem) -> bool {
         if self.items.iter().any(|i| i.path == item.path) {
             return false;
         }
-        // Même assainissement qu'à l'import, en défense
-        // en profondeur : en-têtes seulement pour un flux
-        // http/https. L'appelant a déjà posé l'entrée
-        // libmpv avec ses en-têtes (append) : rien en
-        // attente de synchronisation.
-        item.headers = if crate::launch::is_http_url(
-            &item.path.to_string_lossy())
-        {
-            item.headers.sanitized()
-        } else {
-            crate::launch::HttpHeaders::default()
-        };
-        item.headers_not_in_mpv = false;
         if let Some(original) = &mut self.original_order {
             original.push(item.path.clone());
         }
@@ -694,19 +635,6 @@ impl Playlist {
         {
             item.title = title;
         }
-        item.group = item.group.as_deref()
-            .and_then(crate::launch::sanitize_playlist_title);
-        item.source = item.source.as_deref()
-            .and_then(crate::launch::sanitize_playlist_title);
-        item.logo = item.logo.as_deref()
-            .and_then(crate::launch::sanitize_logo_url);
-        item.headers = if crate::launch::is_http_url(
-            &item.path.to_string_lossy())
-        {
-            item.headers.sanitized()
-        } else {
-            crate::launch::HttpHeaders::default()
-        };
         let key = crate::launch::dedup_key(&item.path.to_string_lossy());
         if let Some(index) = self.items.iter().position(|existing| {
             crate::launch::dedup_key(&existing.path.to_string_lossy()) == key
@@ -731,22 +659,6 @@ impl Playlist {
             }
             if existing.duration_secs.is_none() {
                 existing.duration_secs = item.duration_secs;
-            }
-            if existing.group.is_none() {
-                existing.group = item.group;
-            }
-            if existing.source.is_none() {
-                existing.source = item.source;
-            }
-            if existing.logo.is_none() {
-                existing.logo = item.logo;
-            }
-            // En-têtes complétés champ par champ, première
-            // valeur gagnante. L'entrée libmpv miroir, elle,
-            // a été posée sans eux : marquée à resynchroniser
-            // avant sa prochaine lecture (voir le champ).
-            if existing.headers.fill_missing_from(&item.headers) {
-                existing.headers_not_in_mpv = true;
             }
             // L'état d'absence le plus frais gagne :
             // réimport après restauration dégrise,
@@ -794,7 +706,7 @@ impl Playlist {
     /// même. Si le courant disparaît, le courant devient
     /// l'élément qui prend sa place (ou le dernier), comme
     /// [`Playlist::remove`] ; l'appelant peut ensuite
-    /// imposer son plan (suivant ou accueil via
+    /// imposer son plan (suivant ou état vide via
     /// [`Playlist::clear_current`]).
     pub fn remove_matching(&mut self, mut pred: impl FnMut(&PlaylistItem) -> bool) -> usize {
         let current_path = self.current_item().map(|i| i.path.clone());
@@ -824,7 +736,7 @@ impl Playlist {
         removed
     }
 
-    /// Plus aucun élément courant (accueil après suppression
+    /// Plus aucun élément courant (état vide après suppression
     /// du dernier élément joué) : la liste reste, la lecture
     /// ne désigne plus rien.
     pub fn clear_current(&mut self) {
@@ -1422,140 +1334,58 @@ impl Playlist {
     }
 }
 
-/// Ligne affichée de la sidebar playlist : en-tête de
-/// groupe IPTV repliable ou entrée réelle. La carte
-/// lignes affichées → indices réels est la seule source
-/// du remappage (clic, sélection, glisser, menu de
-/// ligne), comme `history::HistoryRow` pour
-/// l'historique : un en-tête ou un repli ne peut donc
-/// jamais faire agir une action sur le voisin.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PlaylistDisplayRow {
-    Header {
-        /// Clé stable du groupe (voir
-        /// [`playlist_group_key`]), portée par l'état
-        /// replié persisté.
-        key: String,
-        /// Nom du groupe annoncé par la source de
-        /// l'utilisateur, `None` pour le tronçon sans
-        /// groupe (libellé composé par l'appelant,
-        /// langue comprise).
-        label: Option<String>,
-        /// Nombre d'entrées du tronçon, replié compris.
-        count: usize,
-        /// Déplié à l'écran : faux seulement si le groupe
-        /// est replié et ne contient pas le courant.
-        expanded: bool,
-        /// Indice réel de la première entrée du tronçon
-        /// (cible d'un dépôt sur l'en-tête).
-        first_index: usize,
-        /// Le tronçon contient l'élément en cours :
-        /// toujours déplié, jamais repliable tant qu'il
-        /// joue, pour le garder visible.
-        contains_current: bool,
-    },
-    Entry {
-        index: usize,
-    },
-}
-
-/// Clé d'état replié d'un groupe playlist : préfixée
-/// pour que le tronçon sans groupe (`group:`) ne puisse
-/// jamais entrer en collision avec un vrai groupe du
-/// même nom affiché. Nom rogné, casse gardée : « Sport »
-/// et « sport » restent deux groupes annoncés distincts.
-pub fn playlist_group_key(group: Option<&str>) -> String {
-    playlist_section_key(None, group)
-}
-
-/// Clé d'état replié d'un tronçon source + groupe :
-/// deux listes de l'utilisateur portant le même groupe
-/// restent deux tronçons distincts, repliables
-/// séparément. Sans source, la clé historique
-/// `group:…` est gardée telle quelle.
-pub fn playlist_section_key(
-    source: Option<&str>,
-    group: Option<&str>,
-) -> String {
-    let group = group.map(str::trim).filter(|g| !g.is_empty());
-    match source.map(str::trim).filter(|s| !s.is_empty()) {
-        // Longueur préfixée : un groupe contenant
-        // « |group: » ne peut pas forger la clé d'un
-        // autre tronçon.
-        Some(source) => format!(
-            "source:{}:{source}|group:{}",
-            source.chars().count(),
-            group.unwrap_or_default()),
-        None => match group {
-            Some(name) => format!("group:{name}"),
-            None => "group:".to_string(),
-        },
-    }
-}
-
-/// Groupe normalisé d'un élément : nom rogné non vide,
-/// sinon sans groupe.
-fn playlist_group_of(item: &PlaylistItem) -> Option<String> {
-    item.group
-        .as_deref()
-        .map(str::trim)
-        .filter(|g| !g.is_empty())
+/// Lignes affichées de la playlist : indices réels
+/// des entrées visibles, dans l'ordre de la liste.
+/// Aucun en-tête de groupe : les groupes de chaînes
+/// IPTV sont supprimés (24 déc. 2026, absents de
+/// Nami), la playlist est une liste plate comme chez
+/// Nami. La carte lignes affichées → indices réels
+/// reste la seule source du remappage (clic,
+/// sélection, glisser, menu de ligne) dès qu'une
+/// recherche ou le filtre favoris cache des entrées.
+pub fn playlist_display_rows(
+    items: &[PlaylistItem],
+    query: &str,
+    favorites_only: bool,
+    favorites: &[String],
+) -> Vec<usize> {
+    let tokens: Vec<String> = fold_text(query)
+        .split_whitespace()
         .map(str::to_string)
-}
-
-/// Source nommée normalisée d'un élément.
-fn playlist_source_of(item: &PlaylistItem) -> Option<String> {
-    item.source
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-}
-
-/// Identité d'un tronçon affiché : source nommée et
-/// groupe. Deux sources au même groupe ne fusionnent
-/// jamais ; l'ordre réel n'est jamais réécrit.
-fn playlist_section_of(
-    item: &PlaylistItem,
-) -> (Option<String>, Option<String>) {
-    (playlist_source_of(item), playlist_group_of(item))
-}
-
-/// Libellé d'en-tête d'un tronçon : « Source · Groupe »,
-/// source seule, groupe seul, ou `None` sans les deux
-/// (libellé « Sans groupe » composé par l'appelant).
-fn playlist_section_label(
-    section: &(Option<String>, Option<String>),
-) -> Option<String> {
-    match section {
-        (Some(source), Some(group)) => {
-            Some(format!("{source} · {group}"))
-        }
-        (Some(source), None) => Some(source.clone()),
-        (None, Some(group)) => Some(group.clone()),
-        (None, None) => None,
+        .collect();
+    if tokens.is_empty() && !favorites_only {
+        return (0..items.len()).collect();
     }
-}
-
-/// Un tronçon mérite un en-tête dès qu'une source ou
-/// un groupe est annoncé ; sinon affichage historique.
-fn playlist_has_sections(items: &[PlaylistItem]) -> bool {
-    items.iter().any(|item| {
-        playlist_source_of(item).is_some()
-            || playlist_group_of(item).is_some()
-    })
+    items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| {
+            if favorites_only
+                && !playlist_is_favorite(favorites, item)
+            {
+                return false;
+            }
+            // Recherche par titre seul (casse et accents
+            // pliés, chaque mot requis) : groupe et
+            // source IPTV ne sont plus cherchables,
+            // ils n'existent plus.
+            let haystack = fold_text(&item.title);
+            tokens.iter().all(|token| haystack.contains(token))
+        })
+        .map(|(index, _)| index)
+        .collect()
 }
 
 /// Plafond de favoris playlist persistés : assez pour
-/// les chaînes et films préférés d'une grande liste,
+/// les films préférés d'une grande liste,
 /// borné pour que le fichier de préférences reste léger.
 pub const PLAYLIST_FAVORITES_MAX: usize = 512;
 
 /// Clé de favori d'une entrée : empreinte double
 /// (FNV-1a + SplitMix des octets) de la clé de
 /// dédoublonnage du chemin. L'adresse elle-même n'est
-/// jamais persistée : une liste IPTV propre à
-/// l'utilisateur peut porter un jeton dans son adresse,
+/// jamais persistée : une adresse de flux peut
+/// porter un jeton,
 /// il ne doit pas finir en clair dans les préférences.
 /// Même entrée rechargée = même empreinte ; deux
 /// adresses différentes = empreintes différentes en
@@ -1666,182 +1496,10 @@ pub fn toggle_path_favorite(
     Some(true)
 }
 
-/// Lignes affichées de la playlist, groupes IPTV en
-/// en-têtes repliables façon source-list IINA.
-///
-/// Règles, toutes testées ci-dessous :
-/// - aucun élément groupé = entrées seules, exactement
-///   l'affichage historique (films locaux inchangés) ;
-/// - sinon un en-tête par tronçon consécutif de même
-///   groupe, tronçon sans groupe compris : l'ordre réel
-///   n'est jamais réécrit pour regrouper, donc tri,
-///   mélange et glisser gardent leur sens, et un même
-///   nom revenu plus loin rouvre un en-tête (même clé :
-///   replier l'un replie l'autre, un seul état par nom) ;
-/// - groupe replié = en-tête seul, entrées cachées mais
-///   comptées ; le groupe du courant est toujours
-///   déplié à l'écran même si son état persisté est
-///   replié (dépliage automatique temporaire : quand le
-///   courant part ailleurs, le repli choisi revient) ;
-/// - `current` hors limites = aucun courant, aucun
-///   dépliage forcé deviné.
-pub fn playlist_display_rows(
-    items: &[PlaylistItem],
-    collapsed: &[String],
-    current: Option<usize>,
-) -> Vec<PlaylistDisplayRow> {
-    if !playlist_has_sections(items) {
-        return (0..items.len())
-            .map(|index| PlaylistDisplayRow::Entry { index })
-            .collect();
-    }
-    let current = current.filter(|cur| *cur < items.len());
-    let mut rows = Vec::with_capacity(items.len() + 1);
-    let mut start = 0;
-    while start < items.len() {
-        let section = playlist_section_of(&items[start]);
-        let label = playlist_section_label(&section);
-        let mut end = start + 1;
-        while end < items.len()
-            && playlist_section_of(&items[end]) == section
-        {
-            end += 1;
-        }
-        let key = playlist_section_key(
-            section.0.as_deref(), section.1.as_deref());
-        let contains_current = current
-            .is_some_and(|cur| (start..end).contains(&cur));
-        let expanded =
-            contains_current || !collapsed.iter().any(|k| *k == key);
-        rows.push(PlaylistDisplayRow::Header {
-            key,
-            label,
-            count: end - start,
-            expanded,
-            first_index: start,
-            contains_current,
-        });
-        if expanded {
-            rows.extend(
-                (start..end)
-                    .map(|index| PlaylistDisplayRow::Entry { index }),
-            );
-        }
-        start = end;
-    }
-    rows
-}
-
-/// Recherche playlist façon IINA, dépassée pour les
-/// grandes listes IPTV propres à l'utilisateur :
-/// requête pliée (casse et accents ignorés, même
-/// `fold_text` que l'historique), chaque mot doit se
-/// retrouver dans le titre ou le groupe. Requête vide
-/// ou blanche = [`playlist_display_rows`] exacte,
-/// repli compris. Pendant la recherche, les groupes
-/// sont toujours dépliés à l'écran (l'état replié
-/// persisté n'est jamais touché et revient quand la
-/// recherche s'efface), seuls les tronçons avec au
-/// moins un résultat gardent leur en-tête, et le
-/// compte de l'en-tête dit les résultats du tronçon,
-/// pas son total caché. Les indices restent les
-/// indices réels : clic, sélection, menu et boutons
-/// monter/descendre visent toujours la bonne entrée.
-pub fn playlist_display_rows_filtered(
-    items: &[PlaylistItem],
-    collapsed: &[String],
-    current: Option<usize>,
-    query: &str,
-) -> Vec<PlaylistDisplayRow> {
-    playlist_display_rows_filtered_favorites(
-        items, collapsed, current, query, false, &[])
-}
-
-/// Même filtrage, plus le filtre favoris seulement :
-/// requête et favoris se cumulent (les deux doivent
-/// passer), groupes dépliés à l'écran dès qu'un filtre
-/// est actif, état replié persisté jamais touché,
-/// indices réels gardés. Favoris seuls sans requête =
-/// seulement les entrées étoilées, en-têtes des
-/// tronçons avec au moins un favori.
-pub fn playlist_display_rows_filtered_favorites(
-    items: &[PlaylistItem],
-    collapsed: &[String],
-    current: Option<usize>,
-    query: &str,
-    favorites_only: bool,
-    favorites: &[String],
-) -> Vec<PlaylistDisplayRow> {
-    let tokens: Vec<String> = fold_text(query)
-        .split_whitespace()
-        .map(str::to_string)
-        .collect();
-    if tokens.is_empty() && !favorites_only {
-        return playlist_display_rows(items, collapsed, current);
-    }
-    let matches = |item: &PlaylistItem| {
-        if favorites_only
-            && !playlist_is_favorite(favorites, item)
-        {
-            return false;
-        }
-        let haystack = fold_text(&format!(
-            "{} {} {}",
-            item.title,
-            item.group.as_deref().unwrap_or_default(),
-            item.source.as_deref().unwrap_or_default()
-        ));
-        tokens.iter().all(|token| haystack.contains(token))
-    };
-    if !playlist_has_sections(items) {
-        return items
-            .iter()
-            .enumerate()
-            .filter(|(_, item)| matches(item))
-            .map(|(index, _)| PlaylistDisplayRow::Entry { index })
-            .collect();
-    }
-    let current = current.filter(|cur| *cur < items.len());
-    let mut rows = Vec::new();
-    let mut start = 0;
-    while start < items.len() {
-        let section = playlist_section_of(&items[start]);
-        let label = playlist_section_label(&section);
-        let mut end = start + 1;
-        while end < items.len()
-            && playlist_section_of(&items[end]) == section
-        {
-            end += 1;
-        }
-        let hits: Vec<usize> = (start..end)
-            .filter(|index| matches(&items[*index]))
-            .collect();
-        if !hits.is_empty() {
-            rows.push(PlaylistDisplayRow::Header {
-                key: playlist_section_key(
-                    section.0.as_deref(),
-                    section.1.as_deref()),
-                label,
-                count: hits.len(),
-                expanded: true,
-                first_index: hits[0],
-                contains_current: current
-                    .is_some_and(|cur| (start..end).contains(&cur)),
-            });
-            rows.extend(
-                hits.into_iter()
-                    .map(|index| PlaylistDisplayRow::Entry { index }),
-            );
-        }
-        start = end;
-    }
-    rows
-}
-
 /// Compteur compact de la recherche playlist, affiché
 /// dans la pilule de recherche : résultats visibles sur
 /// total réel, pour savoir d'un coup d'œil si une grande
-/// liste IPTV est vraiment filtrée. Requête vide ou
+/// liste est vraiment filtrée. Requête vide ou
 /// blanche = aucun compteur (la liste entière parle
 /// d'elle-même, pied de panneau inchangé). Le compte
 /// vient des lignes affichées, jamais d'un second
@@ -1865,7 +1523,7 @@ pub fn search_results_label(
 /// Nombre groupé par milliers pour le compteur :
 /// espace fine insécable en français, virgule en
 /// anglais, jamais de badge illisible sur une très
-/// grande liste IPTV.
+/// grande liste.
 fn group_thousands(n: usize, en: bool) -> String {
     let digits = n.to_string();
     let sep = if en { "," } else { "\u{202f}" };
@@ -1938,187 +1596,42 @@ pub fn history_search_results_label_full(
     search_results_label_full(results, total, query, en)
 }
 
-/// La playlist s'affiche-t-elle avec des en-têtes de
-/// groupes ? (au moins un groupe annoncé)
-pub fn playlist_is_grouped(rows: &[PlaylistDisplayRow]) -> bool {
-    rows.iter()
-        .any(|row| matches!(row, PlaylistDisplayRow::Header { .. }))
-}
-
-/// Indice réel de la ligne affichée, `None` pour un
-/// en-tête ou hors limites : aucune action d'entrée ne
-/// peut partir d'un en-tête.
+/// Indice réel de la ligne affichée, `None` hors
+/// limites : aucune action d'entrée ne peut partir
+/// d'une ligne qui n'existe pas.
 pub fn playlist_entry_at_display(
-    rows: &[PlaylistDisplayRow],
+    rows: &[usize],
     display: usize,
 ) -> Option<usize> {
-    match rows.get(display) {
-        Some(PlaylistDisplayRow::Entry { index }) => Some(*index),
-        _ => None,
-    }
+    rows.get(display).copied()
 }
 
 /// Ligne affichée d'une entrée réelle, `None` si elle
-/// est cachée dans un groupe replié (ou absente) :
-/// l'appelant refuse alors l'action en le disant, il ne
-/// vise jamais la ligne voisine.
+/// est cachée par la recherche ou le filtre favoris
+/// (ou absente) : l'appelant refuse alors l'action en
+/// le disant, il ne vise jamais la ligne voisine.
 pub fn playlist_display_row_of_entry(
-    rows: &[PlaylistDisplayRow],
+    rows: &[usize],
     index: usize,
 ) -> Option<usize> {
-    rows.iter().position(|row| {
-        matches!(row, PlaylistDisplayRow::Entry { index: i } if *i == index)
-    })
+    rows.iter().position(|row| *row == index)
 }
 
-/// Glisser playlist en coordonnées affichées → indices
-/// réels `(from, to)` finaux, sémantique
-/// `Playlist::move_item` / `move_selected_to` inchangée.
-/// Déposer sur un en-tête vise le début de son tronçon :
-/// en descendant, juste avant sa première entrée (fin du
-/// tronçon précédent) ; en remontant, à sa première
-/// place. Groupe replié compris : sa première entrée
-/// cachée porte la cible, le dépôt reste donc possible
-/// sans déplier. `from` en-tête ou hors limites, cible
-/// hors limites : `None`, aucun geste deviné.
+/// Glisser playlist en coordonnées affichées →
+/// indices réels `(from, to)` finaux, sémantique
+/// `Playlist::move_item` / `move_selected_to`
+/// inchangée. Ligne affichée hors limites : `None`,
+/// aucun geste deviné.
 pub fn playlist_drag_real(
-    rows: &[PlaylistDisplayRow],
+    rows: &[usize],
     from_display: usize,
     to_display: usize,
 ) -> Option<(usize, usize)> {
-    let from = playlist_entry_at_display(rows, from_display)?;
-    let to = match rows.get(to_display)? {
-        PlaylistDisplayRow::Entry { index } => *index,
-        PlaylistDisplayRow::Header { first_index, .. } => {
-            if from < *first_index {
-                first_index.checked_sub(1)?
-            } else {
-                *first_index
-            }
-        }
-    };
-    Some((from, to))
+    Some((
+        playlist_entry_at_display(rows, from_display)?,
+        playlist_entry_at_display(rows, to_display)?,
+    ))
 }
-
-/// Résultat d'une bascule de repli de groupe playlist.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PlaylistGroupToggle {
-    Collapsed,
-    Expanded,
-    /// Groupe du courant : refusé, le courant reste
-    /// visible (l'appelant le dit en notice).
-    RefusedCurrent,
-}
-
-/// Bascule l'état replié d'un groupe dans la liste
-/// persistée : présent = déplier (retirer), absent =
-/// replier (ajouter), jamais de doublon. Replier le
-/// groupe du courant est refusé sans toucher la liste.
-pub fn toggle_playlist_collapsed(
-    collapsed: &mut Vec<String>,
-    key: &str,
-    contains_current: bool,
-) -> PlaylistGroupToggle {
-    if let Some(pos) = collapsed.iter().position(|k| k == key) {
-        collapsed.remove(pos);
-        PlaylistGroupToggle::Expanded
-    } else if contains_current {
-        PlaylistGroupToggle::RefusedCurrent
-    } else {
-        collapsed.push(key.to_string());
-        // Plafond : les replis les plus anciens sortent,
-        // jamais celui qui vient d'être choisi.
-        while collapsed.len() > PLAYLIST_COLLAPSED_GROUPS_MAX {
-            collapsed.remove(0);
-        }
-        PlaylistGroupToggle::Collapsed
-    }
-}
-
-/// Tout déplier / tout replier les groupes de la
-/// playlist affichée, pour les grandes listes IPTV :
-/// - déplier retire seulement les clés des tronçons
-///   présents, les replis d'autres listes sont gardés ;
-/// - replier ajoute chaque clé présente une fois,
-///   sauf le tronçon du courant qui reste visible ;
-/// - sans groupe ni source, aucun état fantôme ;
-/// - plafond persisté respecté, les clés déjà là et
-///   celles de cette liste passent avant les anciennes
-///   d'autres listes seulement si le plafond force.
-/// Retourne le nombre de tronçons dont l'état a changé.
-pub fn set_playlist_collapsed_all(
-    collapsed: &mut Vec<String>,
-    items: &[PlaylistItem],
-    current: Option<usize>,
-    expand: bool,
-) -> usize {
-    if !playlist_has_sections(items) {
-        return 0;
-    }
-    let current = current.filter(|cur| *cur < items.len());
-    let current_key = current.map(|cur| {
-        let section = playlist_section_of(&items[cur]);
-        playlist_section_key(
-            section.0.as_deref(), section.1.as_deref())
-    });
-    let mut keys: Vec<String> = Vec::new();
-    for item in items {
-        let section = playlist_section_of(item);
-        let key = playlist_section_key(
-            section.0.as_deref(), section.1.as_deref());
-        if !keys.contains(&key) {
-            keys.push(key);
-        }
-    }
-    if expand {
-        let before = collapsed.len();
-        collapsed.retain(|key| !keys.contains(key));
-        while collapsed.len() > PLAYLIST_COLLAPSED_GROUPS_MAX {
-            collapsed.remove(0);
-        }
-        return before - collapsed.len();
-    }
-    // Le groupe du courant reste déplié pour de vrai :
-    // un ancien repli persisté est retiré, sinon il
-    // se refermerait dès que le courant part ailleurs.
-    let mut changed = 0;
-    if let Some(key) = &current_key {
-        if let Some(pos) =
-            collapsed.iter().position(|k| k == key)
-        {
-            collapsed.remove(pos);
-            changed += 1;
-        }
-    }
-    for key in keys {
-        if Some(&key) == current_key.as_ref() {
-            continue;
-        }
-        // Clé déjà repliée : rafraîchie en fin de liste,
-        // le plafond évince d'abord les replis anciens
-        // d'autres listes, pas ceux qu'on vient de viser.
-        if let Some(pos) =
-            collapsed.iter().position(|k| *k == key)
-        {
-            let key = collapsed.remove(pos);
-            collapsed.push(key);
-        } else {
-            collapsed.push(key);
-            changed += 1;
-        }
-    }
-    while collapsed.len() > PLAYLIST_COLLAPSED_GROUPS_MAX {
-        collapsed.remove(0);
-    }
-    changed
-}
-
-/// Plafond de groupes repliés persistés : au-delà, les
-/// plus anciens sortent (une liste IPTV géante ne doit
-/// pas faire grossir le fichier de préférences sans
-/// fin). Le dépliage automatique du courant ne dépend
-/// pas de ce plafond.
-pub const PLAYLIST_COLLAPSED_GROUPS_MAX: usize = 128;
 
 // ---------------------------------------------------------------------------
 // 2. Chapitres
@@ -3171,14 +2684,6 @@ pub struct Preferences {
     /// Prochain numéro de profil utilisateur, persisté
     /// pour ne jamais réattribuer un nom supprimé.
     pub equalizer_user_preset_next: usize,
-    /// Groupes IPTV repliés de la sidebar playlist
-    /// (clés `playlist_group_key`), persistés par les
-    /// lignes `interface.playlist_collapsed_group.N` du
-    /// fichier de préférences, plafond
-    /// [`PLAYLIST_COLLAPSED_GROUPS_MAX`]. État d'affichage
-    /// seulement : aucun champ des Réglages, le chevron
-    /// de l'en-tête est le seul contrôle.
-    pub playlist_collapsed_groups: Vec<String>,
     /// Favoris playlist (empreintes
     /// `playlist_favorite_key`, jamais les adresses),
     /// persistés par les lignes
@@ -3657,7 +3162,7 @@ impl Preferences {
                 ]),
             ]),
         ];
-        Self { pages, equalizer_gains: [0.0; 10], equalizer_user_presets: Vec::new(), equalizer_user_preset_next: 1, playlist_collapsed_groups: Vec::new(), playlist_favorites: Vec::new() }
+        Self { pages, equalizer_gains: [0.0; 10], equalizer_user_presets: Vec::new(), equalizer_user_preset_next: 1, playlist_favorites: Vec::new() }
     }
 
     pub fn page(&self, id: &str) -> Option<&SettingsPage> {
@@ -3729,23 +3234,6 @@ impl Preferences {
             out.push_str(&format!(
                 "audio.equalizer_user_preset_next={}\n",
                 self.equalizer_user_preset_next
-            ));
-        }
-        // Groupes playlist repliés : lignes dédiées,
-        // échappées comme les champs texte, plafond
-        // appliqué à l'écriture comme à la relecture.
-        for (index, key) in self
-            .playlist_collapsed_groups
-            .iter()
-            .take(PLAYLIST_COLLAPSED_GROUPS_MAX)
-            .enumerate()
-        {
-            out.push_str(&format!(
-                "interface.playlist_collapsed_group.{}={}\n",
-                index + 1,
-                key.replace('\\', "\\\\")
-                    .replace('\n', "\\n")
-                    .replace('\r', "\\r")
             ));
         }
         for (index, key) in self
@@ -3916,36 +3404,12 @@ impl Preferences {
                 id if id.starts_with(
                     "interface.playlist_collapsed_group.",
                 ) => {
-                    // Groupes playlist repliés : relecture
-                    // défensive, clé préfixée et bornée,
-                    // aucun doublon, plafond, ordre du
-                    // fichier gardé. Ligne illisible
-                    // ignorée, jamais un groupe deviné.
-                    let mut key = String::with_capacity(v.len());
-                    let mut chars = v.chars();
-                    while let Some(c) = chars.next() {
-                        if c == '\\' {
-                            match chars.next() {
-                                Some('n') => key.push('\n'),
-                                Some('r') => key.push('\r'),
-                                Some(other) => key.push(other),
-                                None => key.push('\\'),
-                            }
-                        } else {
-                            key.push(c);
-                        }
-                    }
-                    if key.starts_with("group:")
-                        && key.chars().count() <= 200
-                        && !key.contains(['\n', '\r'])
-                        && !self
-                            .playlist_collapsed_groups
-                            .contains(&key)
-                        && self.playlist_collapsed_groups.len()
-                            < PLAYLIST_COLLAPSED_GROUPS_MAX
-                    {
-                        self.playlist_collapsed_groups.push(key);
-                    }
+                    // Ancien état replié des groupes IPTV
+                    // (supprimés le 24 déc. 2026) : ligne
+                    // ignorée à la lecture, jamais exposée,
+                    // et absente de la prochaine écriture
+                    // des préférences. Le fichier existant
+                    // n'est pas effacé par cette lecture.
                     continue;
                 }
                 _ => {}
@@ -4017,7 +3481,6 @@ impl Preferences {
         self.equalizer_gains = [0.0; 10];
         self.equalizer_user_presets.clear();
         self.equalizer_user_preset_next = 1;
-        self.playlist_collapsed_groups.clear();
         self.playlist_favorites.clear();
         for field in self
             .pages
@@ -5015,246 +4478,65 @@ mod tests {
         assert_eq!(inconnues.total_duration_label_full(false), "1 élément · durée inconnue");
     }
 
-    fn grouped_item(name: &str, group: Option<&str>) -> PlaylistItem {
-        let mut it = item(name);
-        it.group = group.map(str::to_string);
-        it
-    }
-
     #[test]
-    fn playlist_sources_nommees_troncons_distincts() {
-        // Deux listes de l'utilisateur, même groupe :
-        // deux tronçons distincts, libellé source · groupe,
-        // repli séparé, recherche par nom de source.
-        let mut a = grouped_item("a1", Some("Sport"));
-        a.source = Some("Mes chaînes".into());
-        let mut b = grouped_item("b1", Some("Sport"));
-        b.source = Some("Autre liste".into());
-        let mut c = grouped_item("c1", None);
-        c.source = Some("Mes chaînes".into());
-        let items = vec![a, b, c];
-        let rows = playlist_display_rows(
-            &items,
-            &[playlist_section_key(
-                Some("Mes chaînes"), Some("Sport"))],
-            None,
-        );
-        let headers: Vec<(Option<&str>, usize, bool)> = rows
-            .iter()
-            .filter_map(|row| match row {
-                PlaylistDisplayRow::Header {
-                    label, count, expanded, ..
-                } => Some((label.as_deref(), *count, *expanded)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(headers, [
-            (Some("Mes chaînes · Sport"), 1, false),
-            (Some("Autre liste · Sport"), 1, true),
-            (Some("Mes chaînes"), 1, true),
-        ]);
-        // Recherche par source, accents pliés.
-        let hits = playlist_display_rows_filtered(
-            &items, &[], None, "chaines");
+    fn playlist_plate_sans_groupe_ni_source() {
+        // IPTV supprimée (24 déc. 2026) : liste plate
+        // comme chez Nami, aucun en-tête de groupe ni
+        // source nommée, indices affichés = indices
+        // réels sans filtre.
+        let items = vec![item("a"), item("b"), item("c")];
         assert_eq!(
-            hits.iter().filter(|r| matches!(
-                r, PlaylistDisplayRow::Entry { .. })).count(),
-            2);
-        // Sans source, clé historique inchangée.
-        assert_eq!(playlist_group_key(Some("Sport")), "group:Sport");
-    }
-
-    #[test]
-    fn playlist_tout_deplier_replier_groupes() {
-        let mut a = grouped_item("a1", Some("Sport"));
-        a.source = Some("Mes chaînes".into());
-        let mut b = grouped_item("b1", Some("Sport"));
-        b.source = Some("Autre liste".into());
-        let items = vec![
-            a, b, grouped_item("c1", Some("Infos"))];
-        // Replier tout : courant (Infos) gardé visible,
-        // sources distinctes, autre liste préservée.
-        let mut collapsed = vec!["group:Ancien".to_string()];
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut collapsed, &items, Some(2), false),
-            2);
-        assert_eq!(collapsed.len(), 3);
-        assert!(!collapsed.contains(
-            &playlist_group_key(Some("Infos"))));
-        // Idempotent, aucun doublon.
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut collapsed, &items, Some(2), false),
-            0);
-        // Déplier tout : seules les clés présentes
-        // partent, l'ancien repli d'autre liste reste.
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut collapsed, &items, Some(2), true),
-            2);
-        assert_eq!(collapsed, ["group:Ancien"]);
-        // Sans groupe : aucun état fantôme.
-        let plats = vec![item("x"), item("y")];
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut collapsed, &plats, Some(0), false),
-            0);
-        assert_eq!(collapsed, ["group:Ancien"]);
-        // Courant déjà replié en persisté : tout
-        // replier le déplie pour de vrai.
-        let mut courant = vec![
-            playlist_group_key(Some("Infos"))];
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut courant, &items, Some(2), false),
-            3);
-        assert!(!courant.contains(
-            &playlist_group_key(Some("Infos"))));
-        // Courant hors limites : rien n'est protégé.
-        let mut tous = Vec::new();
-        assert_eq!(
-            set_playlist_collapsed_all(
-                &mut tous, &items, Some(99), false),
-            3);
-    }
-
-    #[test]
-    fn playlist_sans_groupe_affichage_historique() {
-        // Films locaux : aucun en-tête, indices affichés =
-        // indices réels, repli persisté sans effet.
-        let items = vec![item("a"), item("b")];
-        let rows = playlist_display_rows(
-            &items,
-            &[playlist_group_key(None)],
-            Some(1),
-        );
-        assert_eq!(
-            rows,
-            [
-                PlaylistDisplayRow::Entry { index: 0 },
-                PlaylistDisplayRow::Entry { index: 1 },
-            ]
-        );
-        assert!(!playlist_is_grouped(&rows));
-        assert!(playlist_display_rows(&[], &[], None).is_empty());
-        // Groupe vide ou blanc = sans groupe, jamais un
-        // en-tête fantôme.
-        let blancs = vec![
-            grouped_item("a", Some("  ")),
-            grouped_item("b", Some("")),
-        ];
-        assert!(!playlist_is_grouped(&playlist_display_rows(
-            &blancs,
-            &[],
-            None
-        )));
-    }
-
-    #[test]
-    fn playlist_groupes_troncons_et_compte() {
-        let items = vec![
-            grouped_item("a1", Some("Sport")),
-            grouped_item("a2", Some(" Sport ")),
-            grouped_item("x", None),
-            grouped_item("b1", Some("Infos")),
-            grouped_item("a3", Some("Sport")),
-        ];
-        let rows = playlist_display_rows(&items, &[], Some(3));
-        assert!(playlist_is_grouped(&rows));
-        // Tronçons consécutifs, ordre réel jamais réécrit :
-        // Sport revenu après Infos rouvre un en-tête, même
-        // clé, compte du tronçon seul.
-        let headers: Vec<(&str, usize, usize, bool)> = rows
-            .iter()
-            .filter_map(|row| match row {
-                PlaylistDisplayRow::Header {
-                    key,
-                    count,
-                    first_index,
-                    contains_current,
-                    ..
-                } => Some((
-                    key.as_str(),
-                    *count,
-                    *first_index,
-                    *contains_current,
-                )),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            headers,
-            [
-                ("group:Sport", 2, 0, false),
-                ("group:", 1, 2, false),
-                ("group:Infos", 1, 3, true),
-                ("group:Sport", 1, 4, false),
-            ]
-        );
-        // Remappage : en-tête = aucune entrée, entrée =
-        // son indice réel décalé par les en-têtes.
-        assert_eq!(playlist_entry_at_display(&rows, 0), None);
-        assert_eq!(playlist_entry_at_display(&rows, 1), Some(0));
-        assert_eq!(playlist_entry_at_display(&rows, 4), Some(2));
-        assert_eq!(playlist_entry_at_display(&rows, 99), None);
-        assert_eq!(playlist_display_row_of_entry(&rows, 4), Some(8));
-        assert_eq!(playlist_display_row_of_entry(&rows, 99), None);
-    }
-
-    #[test]
-    fn playlist_recherche_pliee_groupes_deplies() {
-        let items = vec![
-            grouped_item("Chaîne Cinéma", Some("Films")),
-            grouped_item("Sport Direct", Some("Sport")),
-            grouped_item("Cinéma Classique", Some("Films")),
-            grouped_item("Météo", None),
-        ];
-        let collapsed = vec![playlist_group_key(Some("Films"))];
-        // Requête vide/blanche : affichage exact, repli
-        // compris, aucun filtrage deviné.
-        assert_eq!(
-            playlist_display_rows_filtered(
-                &items, &collapsed, Some(1), "  "),
-            playlist_display_rows(&items, &collapsed, Some(1))
-        );
-        // Accents et casse pliés, chaque mot requis,
-        // groupe cherchable, groupes dépliés pendant la
-        // recherche malgré l'état replié persisté,
-        // compte = résultats du tronçon, indices réels.
-        let rows = playlist_display_rows_filtered(
-            &items, &collapsed, Some(1), "CINEMA films");
-        assert_eq!(rows.len(), 4);
-        assert!(matches!(
-            &rows[0],
-            PlaylistDisplayRow::Header {
-                count: 1, expanded: true, first_index: 0, ..
-            }
-        ));
-        assert_eq!(playlist_entry_at_display(&rows, 1), Some(0));
-        assert!(matches!(
-            &rows[2],
-            PlaylistDisplayRow::Header {
-                count: 1, expanded: true, first_index: 2, ..
-            }
-        ));
-        assert_eq!(playlist_entry_at_display(&rows, 3), Some(2));
-        // Mot absent d'un titre : aucun résultat, jamais
-        // la ligne voisine.
-        assert!(playlist_display_rows_filtered(
-            &items, &collapsed, None, "cinema sport")
+            playlist_display_rows(&items, "", false, &[]),
+            [0, 1, 2]);
+        assert!(playlist_display_rows(&[], "", false, &[])
             .is_empty());
-        // Sans groupe : entrées filtrées seules, indices
-        // réels gardés.
-        let plain = vec![item("Alpha"), item("Bêta"), item("Alphabet")];
+        let rows = playlist_display_rows(&items, "", false, &[]);
+        assert_eq!(playlist_entry_at_display(&rows, 1), Some(1));
+        assert_eq!(playlist_entry_at_display(&rows, 99), None);
+        assert_eq!(playlist_display_row_of_entry(&rows, 2), Some(2));
+        assert_eq!(playlist_display_row_of_entry(&rows, 99), None);
+        // Garde source d'absence : plus aucun modèle de
+        // groupe/source/logo/en-tête dans la playlist.
+        let source = include_str!("panels.rs");
+        for absent in [
+            concat!("PlaylistDisplay", "Row"),
+            concat!("playlist_collapsed_", "groups: Vec"),
+            concat!("pub group: Option<", "String>"),
+            concat!("pub logo: Option<", "String>"),
+            concat!("headers_not_in_", "mpv"),
+        ] {
+            assert!(!source.contains(absent),
+                "IPTV revenue dans panels.rs : {absent}");
+        }
+    }
+
+    #[test]
+    fn playlist_recherche_pliee_par_titre_seul() {
+        let items = vec![
+            item("Chaîne Cinéma"),
+            item("Sport Direct"),
+            item("Cinéma Classique"),
+            item("Météo"),
+        ];
+        // Requête vide/blanche : liste entière exacte.
         assert_eq!(
-            playlist_display_rows_filtered(
-                &plain, &[], None, "alpha"),
-            [
-                PlaylistDisplayRow::Entry { index: 0 },
-                PlaylistDisplayRow::Entry { index: 2 },
-            ]
-        );
+            playlist_display_rows(&items, "  ", false, &[]),
+            [0, 1, 2, 3]);
+        // Accents et casse pliés, chaque mot requis,
+        // indices réels gardés.
+        assert_eq!(
+            playlist_display_rows(&items, "CINEMA chaine", false, &[]),
+            [0]);
+        assert_eq!(
+            playlist_display_rows(&items, "cinema", false, &[]),
+            [0, 2]);
+        // Mot absent d'un titre : aucun résultat, jamais
+        // la ligne voisine. Un ancien nom de groupe
+        // (« Films ») ne retrouve plus rien.
+        assert!(playlist_display_rows(
+            &items, "cinema sport", false, &[]).is_empty());
+        assert!(playlist_display_rows(
+            &items, "films", false, &[]).is_empty());
     }
 
     #[test]
@@ -5347,93 +4629,12 @@ mod tests {
     }
 
     #[test]
-    fn playlist_groupe_replie_et_courant_toujours_visible() {
-        let items = vec![
-            grouped_item("a1", Some("Sport")),
-            grouped_item("a2", Some("Sport")),
-            grouped_item("b1", Some("Infos")),
-        ];
-        let collapsed = vec![playlist_group_key(Some("Sport"))];
-        // Replié : en-tête seul, entrées cachées mais
-        // comptées, remappage des visibles intact.
-        let rows = playlist_display_rows(&items, &collapsed, Some(2));
-        assert_eq!(rows.len(), 3);
-        assert!(matches!(
-            &rows[0],
-            PlaylistDisplayRow::Header {
-                count: 2,
-                expanded: false,
-                ..
-            }
-        ));
-        assert_eq!(playlist_display_row_of_entry(&rows, 0), None);
-        assert_eq!(playlist_entry_at_display(&rows, 2), Some(2));
-        // Courant dans le groupe replié : déplié à
-        // l'écran malgré l'état persisté, courant visible.
-        let rows = playlist_display_rows(&items, &collapsed, Some(1));
-        assert!(matches!(
-            &rows[0],
-            PlaylistDisplayRow::Header {
-                expanded: true,
-                contains_current: true,
-                ..
-            }
-        ));
-        assert_eq!(playlist_display_row_of_entry(&rows, 1), Some(2));
-        // Courant hors limites : aucun dépliage deviné.
-        let rows = playlist_display_rows(&items, &collapsed, Some(99));
-        assert!(matches!(
-            &rows[0],
-            PlaylistDisplayRow::Header {
-                expanded: false,
-                contains_current: false,
-                ..
-            }
-        ));
-        // Bascule : replier, déplier, refus du courant,
-        // aucun doublon, plafond tenu.
-        let mut state: Vec<String> = Vec::new();
-        assert_eq!(
-            toggle_playlist_collapsed(&mut state, "group:Sport", false),
-            PlaylistGroupToggle::Collapsed
-        );
-        assert_eq!(
-            toggle_playlist_collapsed(&mut state, "group:Sport", false),
-            PlaylistGroupToggle::Expanded
-        );
-        assert!(state.is_empty());
-        assert_eq!(
-            toggle_playlist_collapsed(&mut state, "group:Sport", true),
-            PlaylistGroupToggle::RefusedCurrent
-        );
-        assert!(state.is_empty());
-        for n in 0..(PLAYLIST_COLLAPSED_GROUPS_MAX + 5) {
-            toggle_playlist_collapsed(
-                &mut state,
-                &format!("group:G{n}"),
-                false,
-            );
-        }
-        assert_eq!(state.len(), PLAYLIST_COLLAPSED_GROUPS_MAX);
-        assert_eq!(
-            state.last().map(String::as_str),
-            Some(
-                format!(
-                    "group:G{}",
-                    PLAYLIST_COLLAPSED_GROUPS_MAX + 4
-                )
-                .as_str()
-            )
-        );
-    }
-
-    #[test]
     fn favoris_playlist_empreinte_filtre_et_persistance() {
         // Empreinte stable, adresse jamais persistée.
-        let mut a = grouped_item("TF1", Some("Général"));
+        let mut a = item("TF1");
         a.path = "https://exemple.test/live?token=secret"
             .into();
-        let mut b = grouped_item("France 2", Some("Général"));
+        let mut b = item("France 2");
         b.path = "https://exemple.test/autre".into();
         let items = vec![a.clone(), b.clone()];
         let mut favorites: Vec<String> = Vec::new();
@@ -5452,17 +4653,13 @@ mod tests {
             toggle_path_favorite(&mut by_path, &a.path),
             Some(false));
         assert!(by_path.is_empty());
-        // Filtre favoris seuls : en-tête gardé, indice
-        // réel, requête cumulée.
-        let rows = playlist_display_rows_filtered_favorites(
-            &items, &[], None, "", true, &favorites);
-        assert_eq!(rows.len(), 2);
-        assert!(matches!(
-            rows[1],
-            PlaylistDisplayRow::Entry { index: 0 }));
-        assert!(playlist_display_rows_filtered_favorites(
-            &items, &[], None, "france", true, &favorites)
-            .is_empty());
+        // Filtre favoris seuls : indice réel gardé,
+        // requête cumulée.
+        assert_eq!(
+            playlist_display_rows(&items, "", true, &favorites),
+            [0]);
+        assert!(playlist_display_rows(
+            &items, "france", true, &favorites).is_empty());
         // Compteur présents : orphelin ignoré, doublon
         // d'entrée compté une fois, libellés FR/EN.
         let mut favs2 = favorites.clone();
@@ -5512,78 +4709,41 @@ mod tests {
     }
 
     #[test]
-    fn playlist_glisser_sur_entete_et_tri_actif() {
-        // a1 a2 | b1 b2 affichés H a1 a2 H b1 b2.
-        let items = vec![
-            grouped_item("a1", Some("A")),
-            grouped_item("a2", Some("A")),
-            grouped_item("b1", Some("B")),
-            grouped_item("b2", Some("B")),
-        ];
-        let rows = playlist_display_rows(&items, &[], None);
-        // Entrée sur entrée : indices réels directs.
-        assert_eq!(playlist_drag_real(&rows, 1, 5), Some((0, 3)));
-        // Descendre sur l'en-tête B : fin du tronçon A.
-        assert_eq!(playlist_drag_real(&rows, 1, 3), Some((0, 1)));
-        // Remonter sur l'en-tête A : première place.
-        assert_eq!(playlist_drag_real(&rows, 5, 0), Some((3, 0)));
-        // En-tête saisi ou cible hors limites : rien.
-        assert_eq!(playlist_drag_real(&rows, 0, 5), None);
-        assert_eq!(playlist_drag_real(&rows, 1, 99), None);
-        // Groupe B replié : déposer sur son en-tête vise
-        // toujours avant sa première entrée cachée.
-        let rows = playlist_display_rows(
-            &items,
-            &[playlist_group_key(Some("B"))],
-            None,
-        );
-        assert_eq!(playlist_drag_real(&rows, 1, 3), Some((0, 1)));
-        // Tri actif : les tronçons suivent l'ordre trié,
-        // le courant trié reste visible dans son groupe.
-        let mut p = Playlist::from_items([
-            grouped_item("z", Some("B")),
-            grouped_item("a", Some("A")),
-            grouped_item("m", Some("B")),
-        ]);
+    fn playlist_glisser_indices_reels_et_tri_actif() {
+        let items = vec![item("a1"), item("a2"), item("b1"), item("b2")];
+        let rows = playlist_display_rows(&items, "", false, &[]);
+        assert_eq!(playlist_drag_real(&rows, 0, 3), Some((0, 3)));
+        assert_eq!(playlist_drag_real(&rows, 3, 0), Some((3, 0)));
+        assert_eq!(playlist_drag_real(&rows, 0, 99), None);
+        assert_eq!(playlist_drag_real(&rows, 99, 0), None);
+        // Sous recherche, le glisser vise les indices
+        // réels des lignes visibles seulement.
+        let rows = playlist_display_rows(&items, "b", false, &[]);
+        assert_eq!(rows, [2, 3]);
+        assert_eq!(playlist_drag_real(&rows, 1, 0), Some((3, 2)));
+        // Tri actif : le courant trié reste visible.
+        let mut p = Playlist::from_items(
+            [item("z"), item("a"), item("m")]);
         assert!(p.set_current(0));
         assert!(p.sort_by_name());
-        let rows = playlist_display_rows(
-            p.items(),
-            &[playlist_group_key(Some("B"))],
-            p.current_index(),
-        );
+        let rows = playlist_display_rows(p.items(), "", false, &[]);
         let current = p.current_index().unwrap();
         assert!(playlist_display_row_of_entry(&rows, current).is_some());
     }
 
     #[test]
-    fn groupes_playlist_replies_persistes() {
-        let mut p = Preferences::default();
-        p.playlist_collapsed_groups = vec![
-            "group:Sport, direct".to_string(),
-            "group:".to_string(),
-            "group:Été \\ hiver".to_string(),
-        ];
-        let text = p.serialize();
-        assert!(text.contains(
-            "interface.playlist_collapsed_group.1=group:Sport, direct\n"
-        ));
-        let mut q = Preferences::default();
-        q.deserialize(&text);
-        assert_eq!(q.playlist_collapsed_groups, p.playlist_collapsed_groups);
-        // Relecture défensive : doublon, clé sans préfixe,
-        // saut de ligne et dépassement ignorés.
-        let mut r = Preferences::default();
-        r.deserialize(
-            "interface.playlist_collapsed_group.1=group:Sport\n\
-             interface.playlist_collapsed_group.2=group:Sport\n\
-             interface.playlist_collapsed_group.3=Sport\n\
-             interface.playlist_collapsed_group.4=group:a\\nb\n",
-        );
-        assert_eq!(r.playlist_collapsed_groups, ["group:Sport"]);
-        // Réinitialisation : replis effacés comme le reste.
-        q.reset_all();
-        assert!(q.playlist_collapsed_groups.is_empty());
+    fn anciennes_preferences_groupes_iptv_ignorees() {
+        // Migration propre : les anciennes lignes
+        // d'état replié sont ignorées à la lecture et
+        // absentes de la réécriture, sans effacer le
+        // fichier existant ni casser le reste.
+        let mut prefs = Preferences::default();
+        prefs.deserialize(concat!(
+            "interface.playlist_collapsed_group.1=group:Sport\n",
+            "interface.playlist_collapsed_group.2=group:\n"));
+        let text = prefs.serialize();
+        assert!(!text.contains("playlist_collapsed_group"),
+            "ancien état IPTV réécrit : {text}");
     }
 
     #[test]
@@ -5666,9 +4826,9 @@ mod tests {
     }
 
     #[test]
-    fn retrait_par_predicat_et_accueil() {
+    fn retrait_par_predicat_et_etat_vide() {
         // Suppression du fichier en cours : doublons retirés,
-        // courant recalé, puis accueil sans courant.
+        // courant recalé, puis état vide sans courant.
         let mut p = Playlist::from_items([
             PlaylistItem::new(r"D:\ep1.mkv", "ep1", None),
             PlaylistItem::new(r"D:\Film.mkv", "Film", None),
@@ -5688,7 +4848,7 @@ mod tests {
         assert_eq!(p.current_item().unwrap().title, "ep3");
         p.clear_current();
         assert_eq!(p.current_index(), None);
-        assert_eq!(p.len(), 2, "la liste reste à l'accueil");
+        assert_eq!(p.len(), 2, "la liste reste à l'état vide");
     }
 
     #[test]
@@ -7086,45 +6246,6 @@ mod tests {
         assert_eq!(pl.items()[0].title, "Titre Injecté");
     }
 }
-    #[test]
-    fn playlist_entetes_enrichis_sans_ecraser() {
-        let mut pl = Playlist::new();
-        pl.add_or_enrich(PlaylistItem::new(
-            "https://exemple.test/a.m3u8", "Chaîne A", None));
-        assert!(!pl.headers_not_in_mpv(0));
-        // Réimport avec en-têtes : complétés, entrée
-        // libmpv marquée à resynchroniser.
-        let mut entry = PlaylistItem::new(
-            "https://exemple.test/a.m3u8", "Chaîne A", None);
-        entry.headers.user_agent = Some("Agent A".into());
-        let (index, added) = pl.add_or_enrich(entry);
-        assert_eq!((index, added), (0, false));
-        assert_eq!(pl.items()[0].headers.user_agent.as_deref(),
-            Some("Agent A"));
-        assert!(pl.headers_not_in_mpv(0));
-        pl.mark_headers_in_mpv(0);
-        assert!(!pl.headers_not_in_mpv(0));
-        // Seconde valeur différente : la première gagne,
-        // pas de resynchronisation demandée pour rien ;
-        // le référent absent, lui, se complète.
-        let mut entry = PlaylistItem::new(
-            "https://exemple.test/a.m3u8", "Chaîne A", None);
-        entry.headers.user_agent = Some("Autre agent".into());
-        entry.headers.referrer =
-            Some("https://exemple.test/page".into());
-        pl.add_or_enrich(entry);
-        assert_eq!(pl.items()[0].headers.user_agent.as_deref(),
-            Some("Agent A"));
-        assert_eq!(pl.items()[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/page"));
-        assert!(pl.headers_not_in_mpv(0));
-        // Fichier local : en-têtes jamais stockés.
-        let mut local = PlaylistItem::new("/films/a.mkv", "A", None);
-        local.headers.user_agent = Some("Agent".into());
-        pl.add_or_enrich(local);
-        assert!(pl.items()[1].headers.is_empty());
-    }
-
     #[test]
     fn playlist_absente_grisee_et_reimport() {
         let mut pl = Playlist::new();

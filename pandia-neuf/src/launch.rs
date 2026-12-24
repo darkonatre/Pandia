@@ -23,27 +23,6 @@ pub struct LaunchItem {
     pub path: String,
     pub title: Option<String>,
     pub duration_secs: Option<f64>,
-    /// Groupe IPTV annoncé par la source de l'utilisateur
-    /// (`group-title` EXTINF ou `#EXTGRP`), assaini comme
-    /// le titre. Aucune source n'est fournie par Pandia.
-    pub group: Option<String>,
-    /// Source nommée de l'utilisateur : nom assaini du
-    /// fichier de liste importé (sans extension), posé
-    /// au dépliage pour les entrées flux/IPTV seulement.
-    /// Aucune source n'est fournie par Pandia.
-    pub source: Option<String>,
-    /// Logo IPTV annoncé (`tvg-logo`), adresse http/https
-    /// assainie sans identifiants. Jamais téléchargé par
-    /// Pandia : pastille d'initiales à l'écran, adresse
-    /// conservée pour l'export de la liste utilisateur.
-    pub logo: Option<String>,
-    /// En-têtes HTTP propres à cette chaîne, annoncés par
-    /// la liste de l'utilisateur (`#EXTVLCOPT`,
-    /// `#KODIPROP` ou suffixe d'adresse
-    /// `|User-Agent=…&Referer=…`, voir [`HttpHeaders`]).
-    /// Jamais hérités de l'entrée précédente, jamais
-    /// journalisés.
-    pub headers: HttpHeaders,
     /// Entrée de liste dont le fichier local est absent
     /// au moment de l'import, façon IINA : elle reste
     /// visible grisée dans la playlist, non lisible,
@@ -60,10 +39,6 @@ impl LaunchItem {
             path: path.into(),
             title: None,
             duration_secs: None,
-            group: None,
-            source: None,
-            logo: None,
-            headers: HttpHeaders::default(),
             missing: false,
         }
     }
@@ -73,13 +48,13 @@ impl LaunchItem {
     /// identifiants).
     pub fn display_title(&self) -> String {
         // Fichier local sans vrai titre de liste : titre
-        // propre façon accueil (queue de release coupée),
-        // jamais le nom brut dans la playlist (capture
-        // Redouane 22 déc.). Adresse réseau et titre de
-        // liste IPTV/PLS : inchangés.
+        // propre (queue de release coupée), jamais le nom
+        // brut dans la playlist (capture Redouane
+        // 22 déc.). Adresse réseau et titre de liste
+        // M3U/PLS : inchangés.
         if !is_stream_url(&self.path) {
             if let Some(clean) =
-                crate::menus::home_media_label(&self.path, self.title.as_deref())
+                crate::menus::clean_media_label(&self.path, self.title.as_deref())
             {
                 return clean;
             }
@@ -91,199 +66,27 @@ impl LaunchItem {
     }
 }
 
-/// En-têtes HTTP d'une chaîne, tels qu'annoncés par la
-/// liste propre à l'utilisateur : agent utilisateur et
-/// référent seulement. Aucun autre en-tête n'est repris
-/// (`Cookie`, `Authorization`… d'un `#KODIPROP` ou d'un
-/// suffixe d'adresse sont ignorés : secrets, hors
-/// périmètre). Valeurs déjà
-/// assainies à la lecture ([`sanitize_user_agent`],
-/// [`sanitize_referrer`]) et réassainies à chaque usage
-/// (playlist, export, `loadfile`) en défense en
-/// profondeur. `Debug` ne montre jamais les valeurs :
-/// un journal ou un message d'erreur ne doit pas les
-/// recopier.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct HttpHeaders {
-    pub user_agent: Option<String>,
-    pub referrer: Option<String>,
-}
-
-impl std::fmt::Debug for HttpHeaders {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Présence seulement, jamais les valeurs.
-        f.debug_struct("HttpHeaders")
-            .field("user_agent", &self.user_agent.as_ref().map(|_| "<présent>"))
-            .field("referrer", &self.referrer.as_ref().map(|_| "<présent>"))
-            .finish()
-    }
-}
-
-impl HttpHeaders {
-    pub const EMPTY: Self = Self { user_agent: None, referrer: None };
-
-    pub fn is_empty(&self) -> bool {
-        self.user_agent.is_none() && self.referrer.is_none()
-    }
-
-    /// Copie réassainie (bornes, contrôles, référent
-    /// http/https sans identifiants).
-    pub fn sanitized(&self) -> Self {
-        Self {
-            user_agent: self.user_agent.as_deref()
-                .and_then(sanitize_user_agent),
-            referrer: self.referrer.as_deref()
-                .and_then(sanitize_referrer),
-        }
-    }
-
-    /// Complète les champs absents depuis `other`, sans
-    /// jamais écraser une valeur déjà là (première
-    /// occurrence gagnante, comme titre et groupe).
-    /// Rend `true` si un champ a été complété.
-    pub fn fill_missing_from(&mut self, other: &HttpHeaders) -> bool {
-        let other = other.sanitized();
-        let mut filled = false;
-        if self.user_agent.is_none() && other.user_agent.is_some() {
-            self.user_agent = other.user_agent;
-            filled = true;
-        }
-        if self.referrer.is_none() && other.referrer.is_some() {
-            self.referrer = other.referrer;
-            filled = true;
-        }
-        filled
-    }
-
-    /// Options par fichier libmpv (`loadfile`, 4e
-    /// argument depuis mpv 0.38, le 3e valant `-1`) :
-    /// `user-agent=…,referrer=…`, posées pendant la
-    /// lecture de ce seul élément puis restaurées par
-    /// libmpv à la fin (options par fichier du manuel
-    /// mpv) — aucun en-tête ne fuit vers l'élément
-    /// suivant, qui porte les siens ou aucun. Chaque
-    /// valeur est quotée en longueur fixe `%<octets>%…`
-    /// (syntaxe du manuel mpv pour les sous-options) :
-    /// virgules, deux-points, espaces et `%` d'un agent
-    /// utilisateur ne découpent jamais la liste.
-    /// `None` si aucun en-tête valide.
-    pub fn mpv_options(&self) -> Option<String> {
-        let clean = self.sanitized();
-        let mut parts: Vec<String> = Vec::new();
-        if let Some(ua) = &clean.user_agent {
-            parts.push(format!("user-agent=%{}%{ua}", ua.len()));
-        }
-        if let Some(referrer) = &clean.referrer {
-            parts.push(format!("referrer=%{}%{referrer}", referrer.len()));
-        }
-        if parts.is_empty() { None } else { Some(parts.join(",")) }
-    }
-}
-
-/// Bornes des en-têtes repris d'une liste : un agent
-/// utilisateur réel tient largement en 512 caractères,
-/// un référent en 2048 ; au-delà, la valeur entière est
-/// écartée (jamais tronquée en silence, un en-tête coupé
-/// ne sert à rien et pourrait fuiter un morceau).
-pub const MAX_USER_AGENT_CHARS: usize = 512;
-pub const MAX_REFERRER_CHARS: usize = 2048;
-
-/// Assainit un agent utilisateur venu d'une liste :
-/// bord retiré, tout caractère de contrôle (sauts de
-/// ligne compris, injection d'en-tête ou de fausse
-/// entrée `.m3u`) rejette la valeur entière, longueur
-/// bornée, identifiants d'une éventuelle adresse
-/// recopiée retirés comme pour un titre.
-pub fn sanitize_user_agent(raw: &str) -> Option<String> {
-    let value = raw.trim();
-    if value.is_empty()
-        || value.chars().count() > MAX_USER_AGENT_CHARS
-        || value.chars().any(|c| c.is_control())
-    {
-        return None;
-    }
-    let value = scrub_url_userinfo(value);
-    let value = value.trim();
-    if value.is_empty() { None } else { Some(value.to_string()) }
-}
-
-/// Assainit un référent venu d'une liste : adresse
-/// http/https seulement (même validation que
-/// [`is_browser_url`] : aucun blanc, contrôle ni
-/// caractère d'injection), longueur bornée, aucun
-/// identifiant dans l'autorité (un `user:secret@` ne
-/// part ni vers le serveur de la chaîne, ni dans un
-/// export), fragment retiré (jamais envoyé en en-tête
-/// `Referer` par un navigateur).
-pub fn sanitize_referrer(raw: &str) -> Option<String> {
-    let value = raw.trim();
-    if value.chars().count() > MAX_REFERRER_CHARS
-        || !is_browser_url(value)
-    {
-        return None;
-    }
-    let (_, rest) = value.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return None;
-    }
-    Some(value.split('#').next().unwrap_or(value).to_string())
-}
-
-/// Adresse http/https (les seuls flux où un en-tête
-/// HTTP a un sens ; rtsp/rtmp et fichiers locaux n'en
-/// reçoivent jamais).
-pub fn is_http_url(s: &str) -> bool {
-    let lower = s.trim().to_ascii_lowercase();
-    ["http://", "https://"].iter()
-        .any(|p| lower.starts_with(p) && lower.len() > p.len())
-}
-
 /// Arguments `loadfile` libmpv pour un élément :
-/// `loadfile <adresse> <flags>`, plus `-1 <options>`
-/// (indice d'insertion ignoré, options par fichier,
-/// syntaxe mpv 0.38+) seulement si l'adresse est
-/// http/https et porte des en-têtes valides. Sans
-/// en-tête, la forme historique à trois arguments est
-/// inchangée. Aucune option globale n'est posée :
-/// rien à restaurer à la main, rien qui fuie vers
-/// l'élément suivant.
-pub fn mpv_loadfile_args(
-    path: &str,
-    flags: &str,
-    headers: &HttpHeaders,
-) -> Vec<String> {
-    let mut args = vec![
-        "loadfile".to_string(), path.to_string(), flags.to_string()];
-    if is_http_url(path) {
-        if let Some(options) = headers.mpv_options() {
-            args.push("-1".to_string());
-            args.push(options);
-        }
-    }
-    args
+/// `loadfile <adresse> <flags>`, forme historique à
+/// trois arguments. Aucune option par fichier : les
+/// en-têtes HTTP propres à une chaîne (fonction IPTV
+/// supprimée le 24 déc. 2026, absente de Nami) ne sont
+/// plus ni lus dans une liste ni posés dans libmpv.
+pub fn mpv_loadfile_args(path: &str, flags: &str) -> Vec<String> {
+    vec!["loadfile".to_string(), path.to_string(), flags.to_string()]
 }
 
-/// Arguments `loadfile … insert-at <index> <options>`
-/// (mpv 0.38+) : réinsère un élément déjà en playlist
-/// libmpv à la même place, avec ses en-têtes par
-/// fichier, sans toucher à la lecture en cours d'un
-/// autre élément. Même garde http/https que
-/// [`mpv_loadfile_args`].
+/// Arguments `loadfile … insert-at <index>` (mpv
+/// 0.38+) : réinsère un élément déjà en playlist
+/// libmpv à la même place, sans toucher à la lecture
+/// en cours d'un autre élément.
 pub fn mpv_loadfile_insert_at_args(
     path: &str,
     index: usize,
-    headers: &HttpHeaders,
 ) -> Vec<String> {
-    let mut args = vec![
+    vec![
         "loadfile".to_string(), path.to_string(),
-        "insert-at".to_string(), index.to_string()];
-    if is_http_url(path) {
-        if let Some(options) = headers.mpv_options() {
-            args.push(options);
-        }
-    }
-    args
+        "insert-at".to_string(), index.to_string()]
 }
 
 /// Longueur maximale d'un titre de liste gardé : un titre
@@ -787,37 +590,32 @@ pub const MAX_PLAYLIST_BYTES: u64 = 2 * 1024 * 1024;
 pub const MAX_PLAYLIST_DEPTH: usize = 3;
 const MAX_PLAYLIST_COLLECTED: usize = 5000;
 
-/// Entrées d'une liste, dans l'ordre du fichier, titre et
-/// durée annoncés compris. M3U/M3U8 : `#EXTINF:<durée>
-/// [attributs],<titre>` s'applique à l'entrée suivante
-/// (le titre peut contenir des virgules ; une virgule
-/// entre guillemets d'attribut ne le commence pas), les
+/// Entrées d'une liste locale, dans l'ordre du
+/// fichier, titre et durée annoncés compris.
+/// M3U/M3U8 : `#EXTINF:<durée> [attributs],<titre>`
+/// s'applique à l'entrée suivante (le titre peut
+/// contenir des virgules ; une virgule entre
+/// guillemets d'attribut ne le commence pas), les
 /// autres `#…` sont ignorés sans perdre l'EXTINF en
 /// attente, un second EXTINF remplace le premier.
-/// En-têtes HTTP d'une chaîne, trois formes relues :
-/// `#EXTVLCOPT`, `#KODIPROP` et suffixe d'adresse
-/// `|User-Agent=…&Referer=…` (voir
-/// `split_url_header_suffix`). Priorité : le suffixe,
-/// collé à l'adresse et lu en dernier, gagne champ par
-/// champ sur les directives ; entre directives, la
-/// dernière valeur valide gagne, comme avant. Une
-/// valeur invalide, d'où qu'elle vienne, n'efface
-/// jamais une valeur valide déjà annoncée.
-/// PLS : `FileN=…` trié par N croissant, titre `TitleN`
-/// et durée `LengthN` du même N (premier gagnant si la
-/// clé est répétée), autres clés ignorées.
+/// Les attributs IPTV (`group-title`, `tvg-logo`),
+/// `#EXTGRP`, `#EXTVLCOPT`, `#KODIPROP` et le suffixe
+/// d'adresse `|User-Agent=…&Referer=…` ne sont plus
+/// interprétés (IPTV supprimée le 24 déc. 2026,
+/// absente de Nami) : l'adresse d'une entrée est
+/// gardée telle quelle, comme toute adresse ouverte
+/// directement. Ouvrir un fichier playlist local
+/// reste une playlist de lecture ordinaire.
+/// PLS : `FileN=…` trié par N croissant, titre
+/// `TitleN` et durée `LengthN` du même N (premier
+/// gagnant si la clé est répétée), autres clés
+/// ignorées.
 pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
     if is_pls {
         return parse_pls_entries(content);
     }
     let mut entries = Vec::new();
-    let mut pending: Option<(Option<String>, Option<f64>, Option<String>, Option<String>)> = None;
-    let mut current_group: Option<String> = None;
-    // En-têtes HTTP de la prochaine entrée seulement :
-    // remis à zéro à chaque adresse consommée, jamais
-    // hérités par la chaîne suivante (contrairement au
-    // groupe `#EXTGRP`, qui persiste par convention).
-    let mut pending_headers = HttpHeaders::default();
+    let mut pending: Option<(Option<String>, Option<f64>)> = None;
     for line in content.lines() {
         let line = line.trim();
         if line.is_empty() {
@@ -829,218 +627,18 @@ pub fn parse_playlist_entries(content: &str, is_pls: bool) -> Vec<LaunchItem> {
             pending = Some(parse_extinf(extinf));
             continue;
         }
-        if let Some(group) = strip_extgrp(line) {
-            current_group = sanitize_playlist_title(group);
-            continue;
-        }
-        // Directives d'en-têtes, avant ou après l'EXTINF
-        // de l'entrée (les deux ordres existent dans les
-        // listes réelles) : elles visent la prochaine
-        // adresse, champ par champ, la dernière valeur
-        // valide gagne.
-        if let Some(rest) = strip_directive(line, "#EXTVLCOPT:") {
-            parse_extvlcopt(rest, &mut pending_headers);
-            continue;
-        }
-        if let Some(rest) = strip_directive(line, "#KODIPROP:") {
-            parse_kodiprop(rest, &mut pending_headers);
-            continue;
-        }
         let line = line.trim_matches('"').trim();
         if line.starts_with('#') {
             continue;
         }
-        let (title, duration_secs, group, logo) =
-            pending.take().unwrap_or((None, None, None, None));
-        // Suffixe d'en-têtes éventuel, appliqué après
-        // les directives (prioritaire champ par champ)
-        // et retiré de l'adresse gardée et jouée.
-        let mut headers = std::mem::take(&mut pending_headers);
-        let path = split_url_header_suffix(line, &mut headers);
+        let (title, duration_secs) =
+            pending.take().unwrap_or((None, None));
         entries.push(LaunchItem {
-            path: path.to_string(), title, duration_secs,
-            group: group.or_else(|| current_group.clone()),
-            source: None,
-            logo,
-            headers,
+            path: line.to_string(), title, duration_secs,
             missing: false,
         });
     }
     entries
-}
-
-/// Le reste d'une ligne directive `#NOM:…` (casse
-/// ignorée), `None` pour toute autre ligne.
-fn strip_directive<'a>(line: &'a str, prefix: &str) -> Option<&'a str> {
-    let (head, rest) = line.split_at_checked(prefix.len())?;
-    head.eq_ignore_ascii_case(prefix).then_some(rest)
-}
-
-/// Valeur de directive éventuellement entre guillemets
-/// englobants (retirés une fois).
-fn unquote_directive_value(value: &str) -> &str {
-    let value = value.trim();
-    value.strip_prefix('"')
-        .and_then(|v| v.strip_suffix('"'))
-        .unwrap_or(value)
-        .trim()
-}
-
-/// `#EXTVLCOPT:http-user-agent=…` /
-/// `http-referrer=…` (alias `http-referer=` repris) :
-/// seuls ces deux en-têtes sont repris, toute autre
-/// option VLC (`http-proxy`, `network-caching`…) est
-/// ignorée — jamais d'option arbitraire d'une liste
-/// vers libmpv. Une valeur invalide n'efface pas une
-/// valeur valide déjà annoncée pour la même entrée.
-fn parse_extvlcopt(rest: &str, headers: &mut HttpHeaders) {
-    let Some((key, value)) = rest.split_once('=') else { return };
-    let value = unquote_directive_value(value);
-    match key.trim().to_ascii_lowercase().as_str() {
-        "http-user-agent" => {
-            if let Some(ua) = sanitize_user_agent(value) {
-                headers.user_agent = Some(ua);
-            }
-        }
-        "http-referrer" | "http-referer" => {
-            if let Some(referrer) = sanitize_referrer(value) {
-                headers.referrer = Some(referrer);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// `#KODIPROP:inputstream.adaptive.stream_headers=
-/// User-Agent=…&Referer=…` : paires `Nom=valeur`
-/// séparées par `&`, valeurs pourcentage-décodées
-/// (`%20`… ; un `+` reste littéral, fréquent dans un
-/// agent utilisateur). Seuls `User-Agent` et
-/// `Referer`/`Referrer` sont repris ; `Cookie`,
-/// `Authorization` et tout autre en-tête sont ignorés
-/// sans être stockés ni journalisés. Les autres clés
-/// KODIPROP (licence DRM, manifest…) sont hors
-/// périmètre et ignorées de même.
-fn parse_kodiprop(rest: &str, headers: &mut HttpHeaders) {
-    let Some((key, value)) = rest.split_once('=') else { return };
-    if !key.trim()
-        .eq_ignore_ascii_case("inputstream.adaptive.stream_headers")
-    {
-        return;
-    }
-    for pair in value.split('&') {
-        let Some((name, raw)) = pair.split_once('=') else { continue };
-        apply_header_pair(name, raw, headers);
-    }
-}
-
-/// Une paire `Nom=valeur` d'en-têtes annoncés
-/// (`#KODIPROP` ou suffixe d'adresse) : casse libre,
-/// valeur pourcentage-décodée (`%20`… ; un `+` reste
-/// littéral, fréquent dans un agent utilisateur),
-/// assainissement existant réutilisé tel quel. Seuls
-/// `User-Agent` et `Referer`/`Referrer` sont repris ;
-/// `Cookie`, `Authorization` et tout autre nom sont
-/// ignorés sans même être décodés. Une valeur invalide
-/// n'efface pas une valeur valide déjà annoncée.
-fn apply_header_pair(name: &str, raw: &str, headers: &mut HttpHeaders) {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "user-agent" => {
-            let decoded = percent_decode(unquote_directive_value(raw));
-            if let Some(ua) = sanitize_user_agent(&decoded) {
-                headers.user_agent = Some(ua);
-            }
-        }
-        "referer" | "referrer" => {
-            let decoded = percent_decode(unquote_directive_value(raw));
-            if let Some(referrer) = sanitize_referrer(&decoded) {
-                headers.referrer = Some(referrer);
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Forme suffixée des listes IPTV :
-/// `https://…/chaine.m3u8|User-Agent=…&Referer=…`.
-/// Si l'adresse de flux porte un tel suffixe reconnu,
-/// ses en-têtes sont appliqués à `headers` (après les
-/// directives, donc prioritaires champ par champ) et
-/// l'adresse rendue est l'adresse sans suffixe : c'est
-/// elle qui est gardée, affichée, exportée et jouée,
-/// le suffixe ne part jamais tel quel vers libmpv.
-///
-/// Reconnu veut dire : après un `|`, uniquement des
-/// paires `Nom=valeur` séparées par `&` (nom d'en-tête
-/// plausible, casse libre), dont au moins une clé
-/// connue — `User-Agent`, `Referer`/`Referrer`, ou
-/// `Cookie`/`Authorization`, repris pour être retirés
-/// de l'adresse mais jamais stockés. Les autres clés
-/// d'un suffixe reconnu sont ignorées de même, et le
-/// suffixe entier est retiré. En revanche un `|` sans
-/// clé reconnue (`film|partie.m3u8`, `|X-Custom=foo`)
-/// ou un suffixe mal formé (`|User-Agent=X&sans-egal`)
-/// laisse l'adresse intacte en entier, sans en-tête
-/// repris à moitié : on ne casse pas une adresse qui
-/// n'annonçait pas d'en-têtes. Un `|` dans le chemin
-/// avant le vrai suffixe est écarté de même, le
-/// candidat suivant est essayé. Chemins locaux et
-/// schémas hors flux ne sont jamais touchés ; pour un
-/// flux non http (rtsp…), le suffixe est retiré de
-/// l'adresse jouée et les en-têtes restent écartés
-/// plus loin, comme ceux des directives.
-fn split_url_header_suffix<'a>(
-    line: &'a str,
-    headers: &mut HttpHeaders,
-) -> &'a str {
-    for (pos, _) in line.match_indices('|') {
-        let (base, suffix) = (&line[..pos], &line[pos + 1..]);
-        if !is_stream_url(base) {
-            continue;
-        }
-        let Some(pairs) = url_header_suffix_pairs(suffix) else {
-            continue;
-        };
-        for (name, raw) in pairs {
-            apply_header_pair(name, raw, headers);
-        }
-        return base;
-    }
-    line
-}
-
-/// Paires d'un suffixe d'en-têtes candidat, `None` si
-/// ce n'en est pas un : paire sans `=`, nom
-/// implausible ou aucune clé reconnue. Validation
-/// complète avant tout effet, pour ne jamais appliquer
-/// la moitié d'un suffixe mal formé ni retirer un bout
-/// d'adresse ordinaire. Un `&` terminal ou doublé est
-/// toléré (paire vide).
-fn url_header_suffix_pairs(
-    suffix: &str,
-) -> Option<Vec<(&str, &str)>> {
-    let mut pairs = Vec::new();
-    let mut recognized = false;
-    for pair in suffix.split('&') {
-        if pair.trim().is_empty() {
-            continue;
-        }
-        let (name, raw) = pair.split_once('=')?;
-        let name = name.trim();
-        if name.is_empty()
-            || !name.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '-' | '_')
-            })
-        {
-            return None;
-        }
-        recognized |= matches!(
-            name.to_ascii_lowercase().as_str(),
-            "user-agent" | "referer" | "referrer"
-                | "cookie" | "authorization");
-        pairs.push((name, raw));
-    }
-    recognized.then_some(pairs)
 }
 
 /// Le reste d'une ligne `#EXTINF:…` (casse ignorée, la
@@ -1051,18 +649,16 @@ fn strip_extinf(line: &str) -> Option<&str> {
     (head.eq_ignore_ascii_case("#EXTINF:")).then_some(rest)
 }
 
-/// `<durée>[ attributs],<titre>` : la durée est le premier
-/// mot, le titre commence à la première virgule hors
-/// guillemets (les attributs `tvg-id="…"` peuvent en
-/// contenir) et garde ses propres virgules.
-fn strip_extgrp(line: &str) -> Option<&str> {
-    let (head, rest) = line.split_at_checked(8)?;
-    (head.eq_ignore_ascii_case("#EXTGRP:")).then_some(rest)
-}
-
-fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>, Option<String>) {
+/// `<durée>[ attributs],<titre>` : la durée est le
+/// premier mot, le titre commence à la première
+/// virgule hors guillemets (les attributs
+/// `tvg-id="…"` peuvent en contenir) et garde ses
+/// propres virgules. Les attributs eux-mêmes ne sont
+/// pas lus : aucun groupe ni logo IPTV n'est repris.
+fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>) {
     let rest = rest.trim_start();
-    let duration_token = rest.split(|c: char| c == ',' || c.is_whitespace())
+    let duration_token = rest
+        .split(|c: char| c.is_whitespace() || c == ',')
         .next().unwrap_or("");
     let duration = playlist_duration(duration_token);
     let mut in_quotes = false;
@@ -1086,110 +682,7 @@ fn parse_extinf(rest: &str) -> (Option<String>, Option<f64>, Option<String>, Opt
             _ => {}
         }
     }
-    (title, duration, extinf_group(rest), extinf_logo(rest))
-}
-
-/// Attribut IPTV `group-title="..."` (guillemets ou valeur
-/// nue), cherché seulement avant le titre. La valeur est
-/// assainie comme un titre : aucun contrôle, aucun
-/// identifiant d'adresse, longueur bornée.
-fn extinf_group(rest: &str) -> Option<String> {
-    extinf_attribute(rest, "group-title")
-        .and_then(|v| sanitize_playlist_title(&v))
-}
-
-/// Logo IPTV `tvg-logo="..."`, cherché seulement avant
-/// le titre et assaini comme une adresse d'image
-/// http/https sans identifiants. Pandia ne le télécharge
-/// jamais (aucune requête surprise vers la source) : il
-/// sert de marqueur pour la pastille d'initiales et il
-/// est réexporté dans la liste de l'utilisateur.
-fn extinf_logo(rest: &str) -> Option<String> {
-    extinf_attribute(rest, "tvg-logo")
-        .and_then(|v| sanitize_logo_url(&v))
-}
-
-/// Adresse de logo assainie : http/https seulement,
-/// bornée, aucun blanc/contrôle/guillemet, aucun
-/// identifiant dans l'autorité, fragment retiré.
-pub fn sanitize_logo_url(raw: &str) -> Option<String> {
-    let value = raw.trim();
-    if value.chars().count() > MAX_REFERRER_CHARS
-        || value.contains('"')
-        || !is_browser_url(value)
-    {
-        return None;
-    }
-    let (_, rest) = value.split_once("://")?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') {
-        return None;
-    }
-    Some(value.split('#').next().unwrap_or(value).to_string())
-}
-
-/// Initiales de pastille logo : première lettre ou
-/// chiffre des deux premiers mots du titre, majuscules
-/// (« Chaîne A » = CA, « TF1 » = TF), jamais inventées
-/// au-delà du titre réel.
-pub fn logo_initials(title: &str) -> String {
-    let words: Vec<&str> = title
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let initials: String = match words.as_slice() {
-        [] => String::new(),
-        [only] => only.chars().take(2)
-            .flat_map(|c| c.to_uppercase()).collect(),
-        [first, second, ..] => [first, second].iter()
-            .filter_map(|w| w.chars().next())
-            .flat_map(|c| c.to_uppercase()).collect(),
-    };
-    // Plafond d'affichage : une majuscule Unicode peut
-    // s'étendre (ß = SS), la pastille ne porte jamais
-    // plus de deux caractères.
-    initials.chars().take(2).collect()
-}
-
-/// Monogramme de chaîne playlist : toute entrée flux
-/// (chaîne IPTV de la liste de l'utilisateur, logo
-/// annoncé ou non) porte sa pastille d'initiales, pour
-/// un repère visuel cohérent d'une ligne à l'autre.
-/// Un fichier local n'en porte jamais : son affichage
-/// historique façon IINA reste inchangé. Aucune image
-/// distante n'est téléchargée.
-pub fn channel_monogram(title: &str, is_stream: bool) -> String {
-    if is_stream { logo_initials(title) } else { String::new() }
-}
-
-fn extinf_attribute(rest: &str, name: &str) -> Option<String> {
-    // Attributs seulement, avant la virgule du titre hors
-    // guillemets : un titre contenant group-title= ne crée
-    // pas un faux groupe.
-    let mut in_quotes=false; let mut escaped=false; let mut attrs=rest;
-    for (i,c) in rest.char_indices() {
-        if escaped { escaped=false; continue; }
-        match c {
-            '\\' if in_quotes => escaped=true,
-            '"' => in_quotes=!in_quotes,
-            ',' if !in_quotes => { attrs=&rest[..i]; break; }
-            _ => {}
-        }
-    }
-    let lower=attrs.to_ascii_lowercase();
-    let pos=lower.find(name)?;
-    let after=attrs[pos+name.len()..].trim_start();
-    let after=after.strip_prefix('=')?.trim_start();
-    let value=if let Some(quoted)=after.strip_prefix('"') {
-        let mut out=String::new(); let mut esc=false;
-        for c in quoted.chars() {
-            if esc { out.push(c); esc=false; }
-            else if c=='\\' { esc=true; }
-            else if c=='"' { break; }
-            else { out.push(c); }
-        } out
-    } else { after.split([',',' ','\t']).next().unwrap_or("").to_string() };
-    Some(value)
+    (title, duration)
 }
 
 fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
@@ -1224,10 +717,6 @@ fn parse_pls_entries(content: &str) -> Vec<LaunchItem> {
     files.into_iter().map(|(number, _, path)| LaunchItem {
         title: titles.get(&number).cloned(),
         duration_secs: lengths.get(&number).copied(),
-        group: None,
-        source: None,
-        logo: None,
-        headers: HttpHeaders::default(),
         missing: false,
         path,
     }).collect()
@@ -1499,11 +988,7 @@ fn expand_playlist_file(
         // ou trop grosse : comptée ignorée, pas « absente ».
         if meta.is_none() {
             push_collected(
-                LaunchItem {
-                    missing: true,
-                    headers: HttpHeaders::default(),
-                    ..item
-                }, out, ignored);
+                LaunchItem { missing: true, ..item }, out, ignored);
         } else {
             *ignored += 1;
         }
@@ -1512,43 +997,22 @@ fn expand_playlist_file(
     let is_pls = file.extension().and_then(|e| e.to_str())
         .is_some_and(|e| e.eq_ignore_ascii_case("pls"));
     let base_dir = file.parent().unwrap_or_else(|| std::path::Path::new(""));
-    // Source nommée : le nom du fichier de liste de
-    // l'utilisateur, assaini comme un titre. Posée sur
-    // les flux seulement (IPTV) : une liste de films
-    // locaux garde l'affichage historique sans en-tête.
-    let source_name = file.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .and_then(|s| sanitize_playlist_title(&s));
     for entry in parse_playlist_entries(&decode_playlist_bytes(&content), is_pls) {
         let Some(resolved) = resolve_playlist_entry(&entry.path, base_dir) else {
             *ignored += 1;
             continue;
         };
         if is_stream_url(&resolved) {
-            // En-têtes seulement pour http/https : un flux
-            // rtsp/rtmp ne reçoit ni agent ni référent.
-            let headers = if is_http_url(&resolved) {
-                entry.headers.sanitized()
-            } else {
-                HttpHeaders::default()
-            };
+            // Adresse de flux d'une liste locale : entrée
+            // de playlist ordinaire, sans source nommée,
+            // groupe, logo ni en-tête HTTP (IPTV
+            // supprimée, absente de Nami).
             push_collected(
-                LaunchItem {
-                    path: resolved, headers,
-                    source: source_name.clone(),
-                    ..entry
-                },
+                LaunchItem { path: resolved, ..entry },
                 out, ignored);
         } else if is_playlist_path(std::path::Path::new(&resolved)) {
-            // Les en-têtes annoncés pour une liste imbriquée
-            // ne descendent jamais vers ses chaînes : chacune
-            // porte les siens, annoncés dans la liste même.
             expand_playlist_file(
-                LaunchItem {
-                    path: resolved,
-                    headers: HttpHeaders::default(),
-                    ..entry
-                },
+                LaunchItem { path: resolved, ..entry },
                 depth + 1, exists, visited, out, ignored);
         } else if is_media_path(std::path::Path::new(&resolved)) {
             // Média absent façon IINA : l'entrée reste
@@ -1558,11 +1022,7 @@ fn expand_playlist_file(
             // schémas refusés restent comptés ignorés.
             let missing = !exists(&resolved);
             push_collected(
-                LaunchItem {
-                    path: resolved, missing,
-                    headers: HttpHeaders::default(),
-                    ..entry
-                },
+                LaunchItem { path: resolved, missing, ..entry },
                 out, ignored);
         } else {
             *ignored += 1;
@@ -1614,14 +1074,7 @@ pub fn launch_items(
         if !seen.insert(key) {
             continue;
         }
-        // Défense en profondeur : en-têtes réassainis, et
-        // seulement pour un flux http/https.
-        let headers = if is_http_url(&item) {
-            arg.headers.sanitized()
-        } else {
-            HttpHeaders::default()
-        };
-        out.push(LaunchItem { path: item, headers, ..arg });
+        out.push(LaunchItem { path: item, ..arg });
     }
     out
 }
@@ -2826,13 +2279,6 @@ mod tests {
         assert_eq!(
             items.iter().map(|i| i.missing).collect::<Vec<_>>(),
             vec![false, true, false, false, false]);
-        // Source nommée : seul le flux porte le nom de
-        // la liste de l'utilisateur, les films locaux
-        // gardent l'affichage historique sans source.
-        assert_eq!(
-            items.iter().map(|i| i.source.as_deref())
-                .collect::<Vec<_>>(),
-            vec![None, None, None, Some("liste"), None]);
         // notes.txt + cycle vers liste.m3u.
         assert_eq!(ignored, 2);
         // Dépôt direct de la même liste : même dépliage.
@@ -3374,309 +2820,54 @@ mod tests {
 
 
     #[test]
-    fn iptv_group_title_et_extgrp() {
+    fn iptv_supprimee_attributs_directives_et_suffixe_ignores() {
+        // Règle n°1 Nami (24 déc. 2026) : aucune IPTV.
+        // Une liste locale reste une playlist ordinaire :
+        // titre et durée EXTINF repris, mais groupe,
+        // logo, source nommée et en-têtes HTTP ne sont
+        // ni lus ni appliqués, et l'adresse est gardée
+        // telle quelle, suffixe compris.
         let entries = parse_playlist_entries(concat!(
             "#EXTM3U\n",
-            "#EXTINF:-1 tvg-id=\"a\" group-title=\"Sport, direct\",Chaîne A\n",
-            "https://exemple.test/a.m3u8\n",
             "#EXTGRP:Infos\n",
-            "#EXTINF:-1,Chaîne B\nhttps://exemple.test/b.m3u8\n",
-            "#EXTINF:-1 group-title=\"https://user:secret@exemple.test\",Chaîne C\n",
-            "https://exemple.test/c.m3u8\n"), false);
-        assert_eq!(entries[0].group.as_deref(), Some("Sport, direct"));
-        assert_eq!(entries[1].group.as_deref(), Some("Infos"));
-        assert_eq!(entries[2].group.as_deref(),
-            Some("https://exemple.test"));
-        let fake = parse_playlist_entries(
-            "#EXTINF:-1,group-title=\"Faux\"\nhttps://exemple.test/d.m3u8\n", false);
-        assert_eq!(fake[0].group, None);
-    }
-
-    #[test]
-    fn iptv_tvg_logo_assaini_et_initiales() {
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n",
-            "#EXTINF:-1 tvg-logo=\"https://exemple.test/a,b.png\" group-title=\"Sport\",Chaîne A\n",
-            "https://exemple.test/a.m3u8\n",
-            "#EXTINF:-1,Chaîne B tvg-logo=\"https://exemple.test/faux.png\"\n",
-            "https://exemple.test/b.m3u8\n",
-            "#EXTINF:-1 tvg-logo=\"file:///secret.png\",Chaîne C\n",
-            "https://exemple.test/c.m3u8\n"), false);
-        assert_eq!(entries[0].logo.as_deref(),
-            Some("https://exemple.test/a,b.png"));
-        assert_eq!(entries[1].logo, None);
-        assert_eq!(entries[2].logo, None);
-        assert_eq!(logo_initials("Chaîne A"), "CA");
-        assert_eq!(logo_initials("  7 sur 7"), "7S");
-        assert_eq!(logo_initials("TF1"), "TF");
-        assert_eq!(logo_initials("!!!"), "");
-        assert_eq!(logo_initials("ßa ßb"), "SS");
-        // Monogramme : flux toujours, fichier local jamais.
-        assert_eq!(channel_monogram("Chaîne A", true), "CA");
-        assert_eq!(channel_monogram("Chaîne A", false), "");
-        assert_eq!(channel_monogram("!!!", true), "");
-    }
-
-    #[test]
-    fn iptv_entetes_extvlcopt_sans_fuite_suivant() {
-        // Directives après l'EXTINF (ordre courant) et
-        // avant (autre ordre réel) ; la chaîne suivante
-        // sans directive n'hérite de rien.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n",
-            "#EXTINF:-1,Chaîne A\n",
-            "#EXTVLCOPT:http-user-agent=Agent A/1.0 (Test, FR)\n",
-            "#EXTVLCOPT:http-referrer=https://exemple.test/page\n",
-            "https://exemple.test/a.m3u8\n",
-            "#EXTINF:-1,Chaîne B\n",
-            "https://exemple.test/b.m3u8\n",
-            "#EXTVLCOPT:http-user-agent=Agent C\n",
-            "#EXTINF:-1,Chaîne C\n",
-            "https://exemple.test/c.m3u8\n"), false);
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Agent A/1.0 (Test, FR)"));
-        assert_eq!(entries[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/page"));
-        assert!(entries[1].headers.is_empty(),
-            "aucune fuite vers la chaîne suivante");
-        assert_eq!(entries[2].headers.user_agent.as_deref(),
-            Some("Agent C"));
-        assert_eq!(entries[2].headers.referrer, None);
-    }
-
-    #[test]
-    fn iptv_entetes_kodiprop_secrets_ignores() {
-        // stream_headers : agent + référent repris,
-        // pourcentage-décodés ; Cookie/Authorization
-        // jamais stockés ; autres clés KODIPROP ignorées.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n#EXTINF:-1,Chaîne A\n",
+            "#EXTVLCOPT:http-user-agent=Agent A\n",
             "#KODIPROP:inputstream.adaptive.stream_headers=",
-            "User-Agent=Agent%20Kodi%2F2.0&",
-            "Referer=https%3A%2F%2Fexemple.test%2Fpage&",
-            "Cookie=session%3Dsecret&Authorization=Bearer%20secret\n",
-            "#KODIPROP:inputstream.adaptive.license_key=https://exemple.test/cle\n",
-            "https://exemple.test/a.m3u8\n"), false);
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Agent Kodi/2.0"));
-        assert_eq!(entries[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/page"));
-        let debug = format!("{:?}", entries[0]);
-        assert!(!debug.contains("Agent Kodi"), "{debug}");
-        assert!(!debug.contains("secret"), "{debug}");
-    }
-
-    #[test]
-    fn iptv_entetes_precedence_et_assainissement() {
-        // Dernière valeur valide gagne, champ par champ ;
-        // valeur invalide (contrôle, référent avec
-        // identifiants, schéma non http) écartée sans
-        // effacer la valide ; autres options VLC ignorées.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n#EXTINF:-1,Chaîne A\n",
-            "#EXTVLCOPT:http-user-agent=Premier\n",
-            "#EXTVLCOPT:http-proxy=https://proxy.test\n",
-            "#EXTVLCOPT:http-referrer=https://user:secret@exemple.test/\n",
-            "#KODIPROP:inputstream.adaptive.stream_headers=",
-            "User-Agent=Dernier&Referer=https://exemple.test/ok#frag\n",
-            "https://exemple.test/a.m3u8\n"), false);
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Dernier"));
-        assert_eq!(entries[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/ok"));
-        // Bornes et contrôles, en direct.
-        assert_eq!(sanitize_user_agent(" Agent\tX "), None);
-        assert_eq!(sanitize_user_agent(&"a".repeat(513)), None);
-        assert!(sanitize_user_agent(&"a".repeat(512)).is_some());
-        assert_eq!(sanitize_referrer("javascript:alert(1)"), None);
-        assert_eq!(sanitize_referrer("https://exemple.test/a b"), None);
-        assert_eq!(
-            sanitize_user_agent("Voir https://user:secret@exemple.test/x")
-                .as_deref(),
-            Some("Voir https://exemple.test/x"));
-    }
-
-    #[test]
-    fn iptv_entetes_suffixe_url_casse_et_pourcentage() {
-        // Forme `adresse|User-Agent=…&Referer=…` des
-        // listes IPTV : casse libre, valeurs
-        // pourcentage-décodées (`+` littéral), suffixe
-        // retiré de l'adresse gardée (query comprise),
-        // alias `Referrer` repris, aucune fuite vers la
-        // chaîne suivante.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n",
-            "#EXTINF:-1,Chaîne A\n",
-            "https://exemple.test/a.m3u8?token=abc",
-            "|uSeR-aGeNt=Agent%20Suffixe%2F1.0+Plus&",
-            "REFERER=https%3A%2F%2Fexemple.test%2Fpage%3Fx%3D1\n",
-            "#EXTINF:-1,Chaîne B\n",
-            "https://exemple.test/b.m3u8",
-            "|ReFeRrEr=https://exemple.test/b\n",
-            "#EXTINF:-1,Chaîne C\n",
-            "https://exemple.test/c.m3u8\n"), false);
+            "User-Agent=Agent%20Kodi&Referer=https%3A%2F%2Fexemple.test%2F\n",
+            "#EXTINF:-1 tvg-logo=\"https://exemple.test/a.png\" ",
+            "group-title=\"Sport\",Chaîne A\n",
+            "https://exemple.test/a.m3u8|User-Agent=Agent&Referer=https://exemple.test/\n",
+            "#EXTINF:120,Film local\n",
+            "films/a.mkv\n"), false);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].title.as_deref(), Some("Chaîne A"));
+        assert_eq!(entries[0].duration_secs, None);
         assert_eq!(entries[0].path,
-            "https://exemple.test/a.m3u8?token=abc");
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Agent Suffixe/1.0+Plus"));
-        assert_eq!(entries[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/page?x=1"));
-        assert_eq!(entries[1].path, "https://exemple.test/b.m3u8");
-        assert_eq!(entries[1].headers.user_agent, None);
-        assert_eq!(entries[1].headers.referrer.as_deref(),
-            Some("https://exemple.test/b"));
-        assert!(entries[2].headers.is_empty(),
-            "aucune fuite vers la chaîne suivante");
-    }
-
-    #[test]
-    fn iptv_entetes_suffixe_url_priorite_directives() {
-        // Priorité : le suffixe, collé à l'adresse et lu
-        // en dernier, gagne champ par champ sur
-        // `#EXTVLCOPT` et `#KODIPROP` ; un champ absent
-        // du suffixe garde la valeur des directives, et
-        // une valeur de suffixe invalide (contrôle
-        // décodé, référent avec identifiants) n'efface
-        // pas la valeur valide déjà annoncée — mais le
-        // suffixe reconnu est retiré quand même.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n#EXTINF:-1,Chaîne A\n",
-            "#EXTVLCOPT:http-user-agent=Directive\n",
-            "#EXTVLCOPT:http-referrer=https://exemple.test/directive\n",
-            "#KODIPROP:inputstream.adaptive.stream_headers=",
-            "User-Agent=Kodi&Referer=https://exemple.test/kodi\n",
-            "https://exemple.test/a.m3u8",
-            "|User-Agent=Premier&user-agent=Suffixe\n",
-            "#EXTINF:-1,Chaîne B\n",
-            "#EXTVLCOPT:http-user-agent=Directive B\n",
-            "#EXTVLCOPT:http-referrer=https://exemple.test/b\n",
-            "https://exemple.test/b.m3u8",
-            "|User-Agent=Mauvais%0AInjecte&",
-            "Referer=https://user:secret@exemple.test/\n"), false);
-        assert_eq!(entries[0].path, "https://exemple.test/a.m3u8");
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Suffixe"),
-            "suffixe prioritaire, dernière valeur valide du suffixe");
-        assert_eq!(entries[0].headers.referrer.as_deref(),
-            Some("https://exemple.test/kodi"),
-            "champ absent du suffixe : directive gardée");
-        assert_eq!(entries[1].path, "https://exemple.test/b.m3u8");
-        assert_eq!(entries[1].headers.user_agent.as_deref(),
-            Some("Directive B"));
-        assert_eq!(entries[1].headers.referrer.as_deref(),
-            Some("https://exemple.test/b"));
-    }
-
-    #[test]
-    fn iptv_entetes_suffixe_url_secrets_et_barres() {
-        // `Cookie`/`Authorization` et clés inconnues d'un
-        // suffixe reconnu : ignorés, jamais stockés, et
-        // le suffixe entier part avec eux (aucun secret
-        // ne reste dans l'adresse gardée, même si ce
-        // sont les seules clés). En revanche une adresse
-        // avec `|` sans clé reconnue, ou un suffixe mal
-        // formé, reste intacte en entier, sans en-tête
-        // repris à moitié. Un `|` dans le chemin avant
-        // le vrai suffixe ne gêne pas.
-        let entries = parse_playlist_entries(concat!(
-            "#EXTM3U\n",
-            "https://exemple.test/a.m3u8|User-Agent=Agent&",
-            "Cookie=session%3Dsecret&",
-            "Authorization=Bearer%20secret&X-Custom=ignore\n",
-            "https://exemple.test/b.m3u8|",
-            "cookie=session%3Dsecret&AUTHORIZATION=Bearer%20secret\n",
-            "https://exemple.test/c.m3u8|X-Custom=foo\n",
-            "https://exemple.test/film|partie.m3u8\n",
-            "https://exemple.test/e.m3u8|User-Agent=Agent&sans-egal\n",
-            "https://exemple.test/a|b.m3u8|User-Agent=Agent F\n",
-            "rtsp://exemple.test/g|User-Agent=Agent G\n",
-            "films/h|User-Agent=Agent H.mkv\n"), false);
-        assert_eq!(entries[0].path, "https://exemple.test/a.m3u8");
-        assert_eq!(entries[0].headers.user_agent.as_deref(),
-            Some("Agent"));
-        assert_eq!(entries[1].path, "https://exemple.test/b.m3u8");
-        assert!(entries[1].headers.is_empty());
-        for entry in &entries[..2] {
-            let debug = format!("{entry:?}");
-            assert!(!entry.path.contains("secret"), "{}", entry.path);
-            assert!(!debug.contains("secret"), "{debug}");
-        }
-        assert_eq!(entries[2].path,
-            "https://exemple.test/c.m3u8|X-Custom=foo");
-        assert!(entries[2].headers.is_empty());
-        assert_eq!(entries[3].path,
-            "https://exemple.test/film|partie.m3u8");
-        assert!(entries[3].headers.is_empty());
-        assert_eq!(entries[4].path,
-            "https://exemple.test/e.m3u8|User-Agent=Agent&sans-egal");
-        assert!(entries[4].headers.is_empty(),
-            "suffixe mal formé : rien repris à moitié");
-        assert_eq!(entries[5].path, "https://exemple.test/a|b.m3u8");
-        assert_eq!(entries[5].headers.user_agent.as_deref(),
-            Some("Agent F"));
-        // Flux non http : suffixe retiré de l'adresse
-        // jouée ; les en-têtes restent écartés plus loin
-        // pour tout ce qui n'est pas http/https.
-        assert_eq!(entries[6].path, "rtsp://exemple.test/g");
-        // Chemin local : jamais touché.
-        assert_eq!(entries[7].path, "films/h|User-Agent=Agent H.mkv");
-        assert!(entries[7].headers.is_empty());
-    }
-
-    #[test]
-    fn iptv_entetes_loadfile_options_par_fichier() {
-        let headers = HttpHeaders {
-            user_agent: Some("Agent, avec virgule: et %".into()),
-            referrer: Some("https://exemple.test/page".into()),
-        };
-        // Forme mpv 0.38+ : flags, indice -1 ignoré,
-        // options quotées en longueur fixe (octets).
+            "https://exemple.test/a.m3u8|User-Agent=Agent&Referer=https://exemple.test/");
+        assert_eq!(entries[1].title.as_deref(), Some("Film local"));
+        assert_eq!(entries[1].duration_secs, Some(120.0));
+        // loadfile : forme historique seule, aucune
+        // option par fichier.
         assert_eq!(
-            mpv_loadfile_args(
-                "https://exemple.test/a.m3u8", "append", &headers),
-            vec![
-                "loadfile", "https://exemple.test/a.m3u8", "append",
-                "-1",
-                "user-agent=%25%Agent, avec virgule: et %,\
-                 referrer=%25%https://exemple.test/page",
-            ]);
-        // Sans en-tête : forme historique inchangée.
-        assert_eq!(
-            mpv_loadfile_args(
-                "https://exemple.test/b.m3u8", "append",
-                &HttpHeaders::EMPTY),
-            vec!["loadfile", "https://exemple.test/b.m3u8", "append"]);
-        // Fichier local et rtsp : jamais d'options HTTP.
-        for path in ["/films/a.mkv", "rtsp://exemple.test/a"] {
-            assert_eq!(
-                mpv_loadfile_args(path, "replace", &headers).len(), 3,
-                "{path}");
-        }
-        // Réinsertion à la même place, options comprises.
+            mpv_loadfile_args("https://exemple.test/a.m3u8", "append"),
+            vec!["loadfile", "https://exemple.test/a.m3u8", "append"]);
         assert_eq!(
             mpv_loadfile_insert_at_args(
-                "https://exemple.test/a.m3u8", 2, &headers)[..4],
-            ["loadfile", "https://exemple.test/a.m3u8",
-             "insert-at", "2"]);
-        // Longueur en octets UTF-8, pas en caractères.
-        let accents = HttpHeaders {
-            user_agent: Some("Agent é".into()),
-            referrer: None,
-        };
-        assert_eq!(accents.mpv_options().as_deref(),
-            Some("user-agent=%8%Agent é"));
-    }
-
-    #[test]
-    fn iptv_entetes_effaces_hors_http_au_lancement() {
-        let mut item = LaunchItem::new("/films/a.mkv");
-        item.headers.user_agent = Some("Agent".into());
-        let items = launch_items(vec![item]);
-        assert!(items[0].headers.is_empty());
-        let mut item = LaunchItem::new("https://exemple.test/a.m3u8");
-        item.headers.user_agent = Some("Agent\nInjecté".into());
-        let items = launch_items(vec![item]);
-        assert!(items[0].headers.is_empty(),
-            "contrôle rejeté en défense en profondeur");
+                "https://exemple.test/a.m3u8", 2),
+            vec!["loadfile", "https://exemple.test/a.m3u8",
+                 "insert-at", "2"]);
+        // Garde source d'absence : le modèle ne porte
+        // plus aucun champ IPTV.
+        let source = include_str!("launch.rs");
+        for absent in [
+            concat!("pub struct Http", "Headers"),
+            concat!("pub group: Option<", "String>"),
+            concat!("pub source: Option<", "String>"),
+            concat!("pub logo: Option<", "String>"),
+            concat!("fn channel_", "monogram"),
+            concat!("fn sanitize_", "logo_url"),
+        ] {
+            assert!(!source.contains(absent),
+                "IPTV revenue dans launch.rs : {absent}");
+        }
     }
 }

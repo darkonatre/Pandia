@@ -394,247 +394,6 @@ impl Recent {
     }
 }
 
-/// Nature d'un récent de l'accueil (cahier §3 : icône
-/// 20 par ligne) : le flux prime sur l'audio, un MP3 en
-/// ligne reste un flux, pas un fichier local.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HomeRecentKind {
-    Video,
-    Audio,
-    Stream,
-}
-
-impl HomeRecentKind {
-    pub fn of(recent: &Recent) -> HomeRecentKind {
-        if crate::launch::is_stream_url(&recent.path) {
-            HomeRecentKind::Stream
-        } else if recent.audio_only {
-            HomeRecentKind::Audio
-        } else {
-            HomeRecentKind::Video
-        }
-    }
-
-    /// Code stable pour l'interface (0 vidéo, 1 audio,
-    /// 2 flux) : l'icône se choisit côté Slint.
-    pub fn code(self) -> i32 {
-        match self {
-            HomeRecentKind::Video => 0,
-            HomeRecentKind::Audio => 1,
-            HomeRecentKind::Stream => 2,
-        }
-    }
-}
-
-/// Détail honnête d'une ligne d'accueil, à droite du
-/// titre : progression seulement si une reprise existe
-/// (jamais un « 0 % » inventé), sinon date de lecture
-/// si elle est connue, sinon rien.
-pub fn home_recent_detail(recent: &Recent, now: i64, en: bool) -> String {
-    if recent.resume_at().is_some() {
-        return recent.progress_label();
-    }
-    played_label_lang(recent.played_at, now, en).unwrap_or_default()
-}
-
-/// Détails de toutes les lignes d'accueil, doublons de
-/// titre propre distingués (deux Clayface 2026, capture
-/// Redouane 22 déc. : 81 % contre 18 % ne disait pas
-/// lequel ouvrir). Titre unique : détail inchangé.
-/// Titre en double : on ajoute seulement ce qu'il faut
-/// pour distinguer, dans l'ordre variante du fichier
-/// (« VFF 1080p WEBRip »), durée, dossier parent, et on
-/// s'arrête dès que les lignes du groupe diffèrent.
-/// Rien d'inventé : chaque segment vient du chemin ou
-/// de la durée connue, jamais d'une supposition.
-pub fn home_recent_details(
-    recents: &[Recent],
-    titles: &[String],
-    now: i64,
-    en: bool,
-) -> Vec<String> {
-    let base: Vec<String> = recents
-        .iter()
-        .map(|r| home_recent_detail(r, now, en))
-        .collect();
-    let mut out = base.clone();
-    for i in 0..recents.len() {
-        let key = titles.get(i).map(|t| t.trim().to_lowercase());
-        let Some(key) = key.filter(|k| !k.is_empty()) else {
-            continue;
-        };
-        let group: Vec<usize> = (0..recents.len())
-            .filter(|&j| {
-                titles
-                    .get(j)
-                    .map(|t| t.trim().to_lowercase() == key)
-                    .unwrap_or(false)
-            })
-            .collect();
-        if group.len() < 2 || group.first() != Some(&i) {
-            continue;
-        }
-        // Niveaux de distinction croissants, le premier
-        // qui rend toutes les lignes du groupe différentes
-        // gagne ; sinon le plus complet reste affiché.
-        let compose = |level: usize, j: usize| -> String {
-            let r = &recents[j];
-            let mut segments: Vec<String> = Vec::new();
-            if level >= 1 {
-                if let Some(variant) = crate::menus::media_variant_label(&r.path) {
-                    segments.push(variant);
-                }
-            }
-            if level >= 2 && r.duration_s > 0.0 && r.duration_s.is_finite() {
-                segments.push(crate::fmt_time(r.duration_s));
-            }
-            if level >= 3 {
-                if let Some(folder) = parent_folder_label(&r.path) {
-                    segments.push(folder);
-                }
-            }
-            if !base[j].is_empty() {
-                segments.push(base[j].clone());
-            }
-            segments.join(" \u{b7} ")
-        };
-        // Niveau 1 minimum : un pourcentage seul ne dit
-        // pas quel fichier ouvrir, même s'il diffère.
-        let mut chosen = 3;
-        for level in 1..=3 {
-            let labels: Vec<String> = group.iter().map(|&j| compose(level, j)).collect();
-            let distinct = labels
-                .iter()
-                .all(|l| labels.iter().filter(|o| *o == l).count() == 1);
-            if distinct {
-                chosen = level;
-                break;
-            }
-        }
-        for &j in &group {
-            out[j] = compose(chosen, j);
-        }
-        // Collision totale (même variante, durée et
-        // dossier) : suffixe d'occurrence, comme les
-        // sous-menus numérotés, jamais deux lignes
-        // strictement identiques à l'écran.
-        let labels: Vec<String> = group.iter().map(|&j| out[j].clone()).collect();
-        for (pos, &j) in group.iter().enumerate() {
-            let total = labels.iter().filter(|l| *l == &labels[pos]).count();
-            if total > 1 {
-                let occurrence =
-                    labels[..=pos].iter().filter(|l| *l == &labels[pos]).count();
-                out[j] = if out[j].is_empty() {
-                    format!("({occurrence})")
-                } else {
-                    format!("{} ({occurrence})", out[j])
-                };
-            }
-        }
-    }
-    out
-}
-
-/// Nom du dossier parent d'un chemin local, borné et
-/// nettoyé (« Films », « multimedia ») ; `None` pour un
-/// flux, une racine de disque ou un nom vide. Dernier
-/// recours pour distinguer deux fichiers homonymes,
-/// jamais le chemin entier à l'écran.
-fn parent_folder_label(path: &str) -> Option<String> {
-    if crate::launch::is_stream_url(path) {
-        return None;
-    }
-    let trimmed = path.trim_end_matches(['/', '\\']);
-    let mut parts = trimmed.rsplit(['/', '\\']);
-    let _file = parts.next()?;
-    let folder = parts.next()?.trim();
-    // Racine de disque (« D: ») ou composant vide : rien.
-    if folder.is_empty() || (folder.len() == 2 && folder.ends_with(':')) {
-        return None;
-    }
-    let cleaned = crate::menus::clean_menu_label(folder)?;
-    Some(cleaned.chars().take(24).collect())
-}
-
-/// Sélection clavier des récents de l'accueil (cahier
-/// §3 : navigation clavier), par identité de chemin
-/// façon Windows : un réordonnancement de l'historique
-/// (lecture, retrait d'un doublon) garde la sélection
-/// sur le même film, jamais sur un indice périmé.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HomeSelection {
-    path: Option<String>,
-}
-
-impl HomeSelection {
-    pub const fn new_const() -> HomeSelection {
-        HomeSelection { path: None }
-    }
-
-    pub fn index(&self, recents: &[Recent]) -> Option<usize> {
-        let path = self.path.as_ref()?;
-        let key = crate::launch::dedup_key(path);
-        recents
-            .iter()
-            .position(|r| crate::launch::dedup_key(&r.path) == key)
-    }
-
-    pub fn select(&mut self, recents: &[Recent], index: usize) -> bool {
-        let Some(recent) = recents.get(index) else {
-            return false;
-        };
-        if self.index(recents) == Some(index) {
-            return false;
-        }
-        self.path = Some(recent.path.clone());
-        true
-    }
-
-    /// Haut/Bas/Page : borné aux extrémités, jamais de
-    /// bouclage surprise. Sans sélection, Bas part du
-    /// premier et Haut du dernier, comme une liste native.
-    pub fn move_by(&mut self, recents: &[Recent], delta: i32) -> bool {
-        if recents.is_empty() || delta == 0 {
-            return false;
-        }
-        let last = recents.len() - 1;
-        let target = match self.index(recents) {
-            Some(current) => {
-                (current as i64 + delta as i64).clamp(0, last as i64) as usize
-            }
-            None if delta > 0 => 0,
-            None => last,
-        };
-        self.select(recents, target)
-    }
-
-    /// Après un retrait : si le film sélectionné a
-    /// disparu, la sélection passe au voisin qui a pris
-    /// sa place (ou au nouveau dernier), pour enchaîner
-    /// les Suppr sans repartir de zéro. Liste vide :
-    /// plus de sélection. Renvoie l'indice final.
-    pub fn reconcile_after_removal(
-        &mut self,
-        recents: &[Recent],
-        removed_index: usize,
-    ) -> Option<usize> {
-        if let Some(index) = self.index(recents) {
-            return Some(index);
-        }
-        if recents.is_empty() {
-            self.path = None;
-            return None;
-        }
-        let target = removed_index.min(recents.len() - 1);
-        self.path = Some(recents[target].path.clone());
-        Some(target)
-    }
-
-    pub fn clear(&mut self) {
-        self.path = None;
-    }
-}
-
 /// Repli du pas de PageHaut/PageBas quand la hauteur
 /// visible réelle est inconnue (zone défilante pas encore
 /// mesurée, valeur absurde) : l'ancien saut fixe de 5,
@@ -646,12 +405,6 @@ pub const PAGE_STEP_FALLBACK: i32 = 5;
 /// reste retrouvable à l'œil après le saut.
 pub const PAGE_STEP_MAX: i32 = 100;
 
-/// Hauteur d'une ligne des récents de l'accueil
-/// (ui/app.slint) : source unique côté Rust pour le pas
-/// de page, l'UI garde la même valeur dans son rendu,
-/// verrouillée par le test garde source.
-pub const HOME_RECENT_ROW_H: f32 = 32.0;
-
 /// Pas de PageHaut/PageBas = page visible réelle :
 /// nombre de lignes entières qui tiennent dans la zone
 /// défilante (`hauteur viewport / hauteur de ligne`,
@@ -659,8 +412,8 @@ pub const HOME_RECENT_ROW_H: f32 = 32.0;
 /// Hauteur inconnue ou absurde (nulle, négative, NaN,
 /// infinie, ligne nulle) : repli [`PAGE_STEP_FALLBACK`].
 /// Modèle unique partagé par la fenêtre historique
-/// séparée, la sidebar historique et les récents de
-/// l'accueil ; chaque liste passe ses hauteurs réelles
+/// séparée et la sidebar historique ; chaque liste
+/// passe ses hauteurs réelles
 /// (zone défilante Slint et hauteur de ligne de son
 /// rendu), jamais un nombre recopié. Les en-têtes de
 /// groupe comptent dans la hauteur visible mais sont
@@ -682,8 +435,8 @@ pub fn page_step(viewport_h: f32, row_h: f32) -> i32 {
 
 /// Sélection clavier de l'historique façon IINA, modèle
 /// unique partagé par la sidebar (panneau 3) et la
-/// fenêtre séparée, par identité de chemin comme
-/// [`HomeSelection`] : réordonnancement, regroupement ou
+/// fenêtre séparée, par identité de chemin :
+/// réordonnancement, regroupement ou
 /// recherche qui garde l'entrée visible garde la sélection
 /// sur le même film (casse/séparateurs Windows compris,
 /// flux par adresse exacte), jamais sur un indice périmé.
@@ -695,7 +448,7 @@ pub fn page_step(viewport_h: f32, row_h: f32) -> i32 {
 /// que de la déplacer en silence sur un autre film ; seul
 /// le retrait de la ligne sélectionnée elle-même passe au
 /// voisin visible (`reconcile_after_removal`), pour
-/// enchaîner les Suppr comme à l'accueil. La fenêtre
+/// enchaîner les Suppr. La fenêtre
 /// séparée garde volontairement une sélection cachée par
 /// la recherche (elle réapparaît quand le filtre part,
 /// comme un tableau natif) : elle n'appelle donc pas
@@ -734,7 +487,7 @@ impl HistorySelection {
     /// Ligne affichée de la sélection, si elle est encore
     /// visible. Doublons du même chemin : la première
     /// occurrence visible porte la sélection (identité par
-    /// chemin, comme l'accueil ; le retrait enlève de
+    /// chemin ; le retrait enlève de
     /// toute façon les doublons ensemble).
     pub fn display_row(
         &self,
@@ -1902,7 +1655,7 @@ mod tests {
             "accessible-item-selectable:\n                            (root.playlist-mode && !item.header)\n                            || (root.history-mode && !item.header);"));
         assert!(ui.contains("changed history-selected-row => {"));
         assert!(ui.contains(
-            "accessible-expandable: (root.history-mode"));
+            "accessible-expandable: root.history-mode"));
         assert!(main.contains("item.expanded = !collapsed;"));
         assert!(main.contains("HistorySelection"));
         assert!(main.contains("app.set_history_selected_row"));
@@ -1934,45 +1687,6 @@ mod tests {
             audio_only: false,
             played_at,
         }
-    }
-
-    #[test]
-    fn accueil_selection_clavier_bornee_et_par_identite() {
-        let recents = vec![
-            recent(r"D:\Films\A.mkv", "A", NOW),
-            recent(r"D:\Films\B.mkv", "B", NOW),
-            recent(r"D:\Films\C.mkv", "C", NOW),
-        ];
-        let mut sel = HomeSelection::default();
-        // Sans sélection : Bas = premier, Haut = dernier.
-        assert!(sel.move_by(&recents, 1));
-        assert_eq!(sel.index(&recents), Some(0));
-        assert!(sel.move_by(&recents, 1));
-        assert_eq!(sel.index(&recents), Some(1));
-        // Borné en bas, pas de bouclage, pas de faux vrai.
-        assert!(sel.move_by(&recents, 5));
-        assert_eq!(sel.index(&recents), Some(2));
-        assert!(!sel.move_by(&recents, 1));
-        assert!(!sel.move_by(&recents, 0));
-        // Réordonnancement : même film, nouvel indice,
-        // casse/séparateurs façon Windows compris.
-        let reordered = vec![
-            recent(r"d:/films/b.mkv", "B", NOW),
-            recent(r"D:\Films\C.mkv", "C", NOW),
-            recent(r"D:\Films\A.mkv", "A", NOW),
-        ];
-        assert_eq!(sel.index(&reordered), Some(1));
-        // Retrait du sélectionné : le voisin prend la place.
-        let after = vec![reordered[0].clone(), reordered[2].clone()];
-        assert_eq!(sel.reconcile_after_removal(&after, 1), Some(1));
-        assert_eq!(after[1].title, "A");
-        // Liste vide : sélection effacée, aucun panic.
-        assert_eq!(sel.reconcile_after_removal(&[], 0), None);
-        assert!(!sel.move_by(&[], 1));
-        let mut sel = HomeSelection::default();
-        assert!(sel.move_by(&recents, -1));
-        assert_eq!(sel.index(&recents), Some(2));
-        assert!(!sel.select(&recents, 9));
     }
 
     #[test]
@@ -2042,8 +1756,6 @@ mod tests {
         // Sidebar historique : pas de ligne 36, compact 29.
         assert_eq!(page_step(720.0, 36.0), 20);
         assert_eq!(page_step(720.0, 29.0), 24);
-        // Récents accueil : ligne 32.
-        assert_eq!(page_step(320.0, HOME_RECENT_ROW_H), 10);
         // Zone plus petite qu'une ligne : au moins 1,
         // jamais un Page sans effet.
         assert_eq!(page_step(20.0, HISTORY_WINDOW_ENTRY_H), 1);
@@ -2086,13 +1798,6 @@ mod tests {
         assert_eq!(sel.entry_index(&recents, &rows), Some(10));
         assert!(sel.move_by(&recents, &rows, -step));
         assert_eq!(sel.entry_index(&recents, &rows), Some(0));
-        // Même pas côté accueil : sélection par identité
-        // déplacée d'une page de récents visibles.
-        let mut home = HomeSelection::default();
-        assert!(home.select(&recents, 0));
-        assert!(home.move_by(
-            &recents, page_step(320.0, HOME_RECENT_ROW_H)));
-        assert_eq!(home.index(&recents), Some(10));
     }
 
     #[test]
@@ -2232,78 +1937,6 @@ mod tests {
         ];
         assert!(sel.move_by(&recents, &stale, 1));
         assert_eq!(sel.display_row(&recents, &stale), Some(1));
-    }
-
-    #[test]
-    fn accueil_recent_nature_et_detail_honnetes() {
-        let mut audio = recent(r"D:\Musique\Zelda.mp3", "Zelda", NOW);
-        audio.audio_only = true;
-        assert_eq!(HomeRecentKind::of(&audio), HomeRecentKind::Audio);
-        let mut stream = recent("https://exemple.test/film.mp3", "Flux", NOW);
-        stream.audio_only = true;
-        assert_eq!(HomeRecentKind::of(&stream), HomeRecentKind::Stream);
-        let film = recent(r"D:\Films\A.mkv", "A", 0);
-        assert_eq!(HomeRecentKind::of(&film), HomeRecentKind::Video);
-        // Ni reprise ni date : détail vide, rien d'inventé.
-        assert_eq!(home_recent_detail(&film, NOW, false), "");
-        // Date connue sans reprise : la date.
-        let dated = recent(r"D:\Films\A.mkv", "A", NOW);
-        assert_eq!(home_recent_detail(&dated, NOW, false), "aujourd'hui");
-        // Reprise réelle : la progression prime.
-        let mut mid = dated.clone();
-        mid.position_s = 420.0;
-        mid.duration_s = 1000.0;
-        assert_eq!(home_recent_detail(&mid, NOW, false), "42 %");
-    }
-
-    #[test]
-    fn accueil_doublons_de_titre_distinguables() {
-        // Deux Clayface 2026 (capture Redouane 22 déc.) :
-        // la variante du fichier distingue, le titre
-        // unique voisin garde son détail inchangé.
-        let mut a = recent(
-            r"D:\dev\multimedia\Clayface.2026.MULTi.VFF.1080p.WEBRip.AV1.mkv",
-            "Clayface", NOW);
-        a.position_s = 810.0; a.duration_s = 1000.0;
-        let mut b = recent(
-            r"D:\Films\Clayface.2026.VOSTFR.720p.BluRay.x264.mkv",
-            "Clayface", NOW);
-        b.position_s = 180.0; b.duration_s = 1000.0;
-        let mut c = recent(r"D:\Films\Spider-Man.2026.1080p.WEBRip.mkv", "Spider", NOW);
-        c.position_s = 80.0; c.duration_s = 1000.0;
-        let titles = vec!["Clayface 2026".into(), "Clayface 2026".into(),
-                          "Spider-Man 2026".into()];
-        let details = home_recent_details(&[a, b, c], &titles, NOW, false);
-        assert_eq!(details[0], "MULTi 1080p WEBRip \u{b7} 81 %");
-        assert_eq!(details[1], "VOSTFR 720p BluRay \u{b7} 18 %");
-        assert_eq!(details[2], "8 %");
-        // Même variante : la durée tranche.
-        let mut d = recent(r"D:\A\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        d.duration_s = 3600.0;
-        let mut e = recent(r"D:\B\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        e.duration_s = 5400.0;
-        let titles = vec!["Film 2024".into(), "Film 2024".into()];
-        let details = home_recent_details(&[d, e], &titles, NOW, false);
-        assert_eq!(details[0], "1080p WEBRip \u{b7} 1:00:00 \u{b7} aujourd'hui");
-        assert_eq!(details[1], "1080p WEBRip \u{b7} 1:30:00 \u{b7} aujourd'hui");
-        // Même variante et même durée : le dossier tranche,
-        // jamais le chemin entier.
-        let mut f = recent(r"D:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        f.duration_s = 3600.0;
-        let mut g = recent(r"D:\Séries\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        g.duration_s = 3600.0;
-        let details = home_recent_details(&[f, g], &titles, NOW, false);
-        assert!(details[0].contains("Films"), "{}", details[0]);
-        assert!(details[1].contains("Séries"), "{}", details[1]);
-        assert_ne!(details[0], details[1]);
-        // Collision totale : suffixe d'occurrence.
-        let mut h = recent(r"D:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        h.duration_s = 3600.0;
-        let mut i2 = recent(r"E:\Films\Film.2024.1080p.WEBRip.mkv", "Film", NOW);
-        i2.duration_s = 3600.0;
-        let details = home_recent_details(&[h, i2], &titles, NOW, false);
-        assert!(details[0].ends_with("(1)"), "{}", details[0]);
-        assert!(details[1].ends_with("(2)"), "{}", details[1]);
     }
 
     #[test]
@@ -2687,26 +2320,17 @@ mod tests {
         assert!(!main.contains("HistorySidebarSelection"));
         // Page = page visible réelle, plus jamais le pas
         // fixe 5 : hauteurs des zones défilantes publiées
-        // par Slint (fenêtre, sidebar, récents accueil),
-        // pas calculé par le modèle pur unique page_step
-        // avec la hauteur de ligne de chaque liste, sens
-        // seul côté fenêtre séparée (aucun nombre recopié
-        // dans l'UI), ligne accueil 32 en accord.
+        // par Slint (fenêtre et sidebar historique), pas
+        // calculé par le modèle pur unique page_step avec
+        // la hauteur de ligne de chaque liste, sens seul
+        // côté fenêtre séparée (aucun nombre recopié
+        // dans l'UI).
         for requis in [
             "callback move-selection-page(bool);",
             "root.move-selection-page(true);",
             "root.move-selection-page(false);",
             "out property <length> list-viewport-h:\n        history-flickable.height;",
             "out property <length> panel-viewport-h:\n        settings-sidebar.viewport-h;",
-            "out property <length> recent-viewport-h:\n        recent-flick.height;",
-            "recent-card-w",
-            "height: root.home-large ? root.recent-card-h : 32px;",
-            // Vraies images locales accueil, monogramme
-            // seulement sans image (home_thumbnails.rs).
-            "source: root.resume-image;",
-            "source: row.image;",
-            "if !row.has-image: Text",
-            "image-fit: cover;",
         ] {
             assert!(ui.contains(requis),
                     "page visible réelle absente : {requis}");
@@ -2717,13 +2341,26 @@ mod tests {
             "pandia_neuf::history::HISTORY_WINDOW_ENTRY_H",
             "app.get_panel_viewport_h()",
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
-            "app.get_recent_viewport_h()",
-            "app.get_recent_row_pitch(),",
-            "poll_home_thumbnails(&app, &history, &prefs);",
-            "enqueue_home_thumbs(home_jobs);",
         ] {
             assert!(main.contains(requis),
                     "branchement page visible absent : {requis}");
+        }
+        // État vide Reprendre supprimé (24 déc. 2026,
+        // absent de Nami) : ni cartes récents, ni images
+        // d'état vide, ni sélection état vide, dans l'UI
+        // comme dans main.rs. L'historique et la reprise
+        // de position, eux, restent.
+        for absent in [
+            concat!("Home", "Recent"),
+            concat!("recent-", "rows"),
+            concat!("resume-", "label"),
+            concat!("home-", "large"),
+            concat!("home_", "thumbnails"),
+        ] {
+            assert!(!ui.contains(absent),
+                "accueil revenu dans l'UI : {absent}");
+            assert!(!main.contains(absent),
+                "accueil revenu dans main.rs : {absent}");
         }
         assert!(!ui.contains("move-selection(5)"));
         assert!(!ui.contains("move-selection(-5)"));

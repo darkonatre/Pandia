@@ -1057,7 +1057,7 @@ mod tests {
         // Parent à droite : cascade retournée à gauche.
         let (x, _) = cascade_position(1000.0, 800.0, 640.0, 340.0, 100.0, 340.0, 300.0, 8.0);
         assert_eq!(x, 296.0);
-        // Fenêtre étroite (accueil 560) : plaquée dans la fenêtre.
+        // Fenêtre étroite (état vide 560) : plaquée dans la fenêtre.
         let (x, y) = cascade_position(560.0, 440.0, 12.0, 340.0, 400.0, 340.0, 300.0, 8.0);
         assert_eq!(x, 212.0);
         assert_eq!(y, 132.0, "bornée en bas");

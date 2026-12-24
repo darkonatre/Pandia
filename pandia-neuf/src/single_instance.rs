@@ -269,7 +269,7 @@ pub fn payload_fingerprint(bytes: &[u8]) -> u64 {
 /// l'échéance et que le mutex est toujours tenu : avec des
 /// fichiers, ouvrir sa propre fenêtre pour ne rien perdre ;
 /// sans fichier (simple retour au premier plan), quitter en
-/// silence plutôt qu'ouvrir une fenêtre d'accueil en double.
+/// silence plutôt qu'ouvrir une fenêtre d'état vide en double.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForwardFailureFallback {
     OpenOwnWindow,
@@ -1668,10 +1668,6 @@ mod tests {
                 path: r"D:\Films\ep1.mkv".into(),
                 title: Some("Épisode un".into()),
                 duration_secs: Some(3723.0),
-                group: None,
-                source: None,
-                logo: None,
-                headers: launch::HttpHeaders::default(),
                 missing: false,
             },
             launch::LaunchItem::new(r"D:\Films\ep9.mkv"),

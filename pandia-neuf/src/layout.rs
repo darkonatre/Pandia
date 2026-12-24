@@ -2,7 +2,7 @@
 //! 1 pt macOS = 1 px logique Slint ; le DPI Windows (S) est
 //! appliqué par Slint, jamais remultiplié ici (pas de double
 //! scaling). Hors musique, l'échelle est unique : `k = 1`
-//! à toute largeur, donc OSC, chrome, sidebars, accueil,
+//! à toute largeur, donc OSC, chrome, sidebars, état vide,
 //! panneaux et menus partagent la même densité. Le mode
 //! musique garde son échelle propre, calculée depuis le
 //! carré réel dans `main.rs`, et n'utilise pas ce facteur.
@@ -88,26 +88,27 @@ pub const SETTINGS_TOGGLE_THUMB: f32 = 12.0;
 pub const SETTINGS_FOOTER_BTN_MIN_W: f32 = 96.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
-pub const WELCOME_W: f32 = 560.0;
-pub const WELCOME_H: f32 = 440.0;
+/// Fenêtre au démarrage sans média : 560×440 gardés
+/// (ancienne fenêtre d'accueil IINA ; Nami ne publie
+/// pas de taille par défaut dans son README/XAML).
+pub const EMPTY_W: f32 = 560.0;
+pub const EMPTY_H: f32 = 440.0;
+/// État vide sans média remodelé Nami (24 déc. 2026,
+/// valeurs relevées seules dans le dépôt public,
+/// aucun code/asset GPL) : pile centrée, espacement
+/// 12, icône 56, titre 16, aide 12, aucun bouton ni
+/// carte. Écart Pandia : le panda détouré tient lieu
+/// d'icône (opacité 0,65), texte français, couleurs
+/// monochromes.
+pub const EMPTY_ICON: f32 = 56.0;
+pub const EMPTY_SPACING: f32 = 12.0;
+pub const EMPTY_TITLE_FONT: f32 = 16.0;
+pub const EMPTY_HINT_FONT: f32 = 12.0;
 pub const HISTORY_W: f32 = 800.0;
 pub const HISTORY_H: f32 = 600.0;
 pub const SETTINGS_W: f32 = 900.0;
 pub const SETTINGS_H: f32 = 640.0;
 pub const MINI_W: f32 = 300.0;
-
-/// Piste de progression d'un récent de l'accueil : bornée
-/// à 320 pour ne plus s'étaler sur toute la colonne
-/// (défaut écran 22 déc. : lignes quasi pleine largeur),
-/// jamais négative ni invalide. Slint porte la même
-/// formule `max(0px, min(parent.width - 76px, 320px))`.
-pub const HOME_RECENT_TRACK_MAX: f32 = 320.0;
-pub fn home_recent_track_w(row_w: f32) -> f32 {
-    if !row_w.is_finite() {
-        return 0.0;
-    }
-    (row_w - 76.0).clamp(0.0, HOME_RECENT_TRACK_MAX)
-}
 
 /// Densité des panneaux latéraux (Layout IINA, cahier §5) :
 /// valeurs normales historiques et valeurs resserrées de
@@ -668,7 +669,7 @@ impl ChromeDensity {
     }
 
     /// Libellés courts des familles quand la ligne est
-    /// resserrée (accueil 560 : échelle ≈ 0,59, libellés
+    /// resserrée (état vide 560 : échelle ≈ 0,59, libellés
     /// pleins élidés illisibles, capture Redouane du
     /// 22 déc. 2026) ou en musique/mini. Même seuil que
     /// `menu-short` en Slint ; le clic et Narrator
@@ -795,7 +796,7 @@ pub fn music_chrome_reveal_update(revealed: bool, mouse_y: f32, k: f32) -> bool 
 /// ou OSC dockée haut. Fenêtre maximisée en lecture :
 /// même masquage, mais la pause ramène le chrome
 /// (Menu et boutons Windows sans geste secret).
-/// Fenêtre normale et accueil : chrome suit l'OSC, la
+/// Fenêtre normale et état vide : chrome suit l'OSC, la
 /// pause et l'absence de média. Musique/mini gardent
 /// leur propre révélation (`chrome_wanted` côté
 /// Slint, passé ici en paramètre). Même formule en
@@ -835,7 +836,7 @@ pub fn top_chrome_reveal_update(revealed: bool, mouse_y: f32, k: f32) -> bool {
 
 /// Échelle unique hors musique. L'ancien facteur viewport
 /// (1,27 à 1920) gonflait OSC, chrome et sidebars pendant
-/// que l'accueil, les panneaux et les menus déroulants
+/// que l'état vide, les panneaux et les menus déroulants
 /// restaient en pixels fixes : deux densités dans la même
 /// fenêtre, écart fondamental relevé à l'écran le
 /// 23 décembre 2026. L'API est conservée pour ne toucher
@@ -1739,7 +1740,7 @@ impl OscTools {
 }
 
 /// Taille visée à la première ouverture d'un film depuis
-/// l'accueil petit (560×440) : fenêtre de lecture façon
+/// l'état vide petit (560×440) : fenêtre de lecture façon
 /// IINA, jamais imposée à une fenêtre déjà grande.
 pub const OPEN_MEDIA_TARGET_W: f32 = 1280.0;
 pub const OPEN_MEDIA_TARGET_H: f32 = 720.0;
@@ -1748,7 +1749,7 @@ pub const OPEN_MEDIA_TARGET_H: f32 = 720.0;
 /// `Some(taille)` seulement s'il faut agrandir, `None` si la
 /// géométrie en cours fait foi. Plein écran, maximisé ou
 /// réduit : jamais touchés (le défaut écran du 22 déc. :
-/// accueil plein écran/maximisé rétréci à 1280×720 par un
+/// état vide plein écran/maximisé rétréci à 1280×720 par un
 /// `set_size` inconditionnel). Sinon agrandissement
 /// dimension par dimension : une largeur ou une hauteur déjà
 /// au moins égale à la cible est conservée telle quelle
@@ -1841,7 +1842,7 @@ mod tests {
     #[test]
     fn echelle_unique_chez_redouane() {
         // 1920 : plus de gonflement viewport. OSC à sa
-        // taille IINA de base, alignée sur l'accueil, les
+        // taille IINA de base, alignée sur l'état vide, les
         // panneaux et les menus déjà en pixels fixes.
         assert_eq!(proportion_k(1920.0), 1.0);
         assert_eq!(osc_width(1920.0), OSC_TARGET_W);
@@ -2046,7 +2047,7 @@ mod tests {
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         // Sections ciblées, jamais un grep global : le
-        // même rayon ailleurs (OSC, accueil, sidebar)
+        // même rayon ailleurs (OSC, état vide, sidebar)
         // ne doit ni passer ni casser cette garde.
         let menu = section(&ui, "component MenuPanel",
             "component OsdActionButton");
@@ -2661,19 +2662,14 @@ mod tests {
         assert_eq!(aide700, 12.0);
         assert_eq!(d.menu_family_x(0, 300.0, 276.0, 1.0, true), 12.0);
         assert_eq!(d.menu_family_x(9, 300.0, 276.0, 1.0, true), 12.0);
-        // Garde source : accueil sous la barre de menus,
-        // tête du panda jamais coupée par elle.
+        // Garde source : état vide centré (pile Nami),
+        // aucun contenu d'accueil sous la barre de menus.
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         assert!(ui.contains(
-            "width: root.home-col-w;"));
+            "visible: root.empty-shown;"));
         assert!(ui.contains(
-            "x: (parent.width - self.width) / 2;"));
-        // Accueil centré verticalement, borné au
-        // contenu (retest plein écran : grand vide bas).
-        assert!(ui.contains(
-            "root.home-large ? root.recent-card-pitch * 2 : 320px"));
-        assert!(ui.contains(
-            "(parent.height - root.menu-bar-h - self.height) / 2"));
+            "alignment: center;\n            spacing: 12px;"));
+        assert!(!ui.contains(concat!("home-", "col-w")));
         let main = include_str!("main.rs").replace("\r\n", "\n");
         assert!(main.contains("chrome.menu_family_x(view.family"));
         // Petite fenêtre : libellés courts lisibles,
@@ -2915,7 +2911,7 @@ mod tests {
             true, false, false, false, true, false, false, false, false, false, 0));
         assert!(top_chrome_visible(
             true, false, false, true, true, false, false, false, false, false, 0));
-        // Accueil maximisé : menus là même sans OSC.
+        // État vide maximisé : menus là même sans OSC.
         assert!(top_chrome_visible(
             true, false, true, true, false, false, false, false, false, false, 0));
         // Musique/mini non révélés : chrome-wanted faux
@@ -2948,9 +2944,6 @@ mod tests {
             "property <bool> top-chrome-revealed: false;",
             "root.window-maximized && !root.paused",
             "root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible",
-            "property <length> recent-card-pitch: root.recent-card-h + 12px;",
-            "Math.floor(((root.recent-rows.length - (root.resume-label != \"\" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch",
-            "out property <length> recent-row-pitch:",
             "property <bool> top-chrome-visible: root.chrome-wanted",
             "root.top-chrome-revealed = true;",
             "root.top-chrome-revealed = false;",
@@ -3618,8 +3611,7 @@ mod tests {
         // Petits glyphes d'action : un seul composant
         // dessiné maison arrondi remplace les symboles
         // texte fermer/effacer/retirer, pas à pas,
-        // monter/descendre, boucle, tri, mélange,
-        // nature des récents, dépliage historique,
+        // monter/descendre, dépliage historique,
         // chevron Réglages et puces À propos, aux mêmes
         // emplacements et avec les mêmes couleurs
         // d'état ; aucun asset copié, aucune zone
@@ -3627,26 +3619,18 @@ mod tests {
         for requis in [
             "component DrawnGlyph inherits Rectangle {",
             "commands: root.kind == 1",
-            "root.kind == 7",
-            "root.kind == 10",
             "root.kind == 13",
             "root.kind == 16",
             "if root.playlist-mode && i == root.panel-current-index: DrawnGlyph {",
-            "kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;",
             "glyph-kind: root.width >= 620px ? -1 : 14;",
             "glyph-kind: root.width >= 620px ? -1 : 15;",
             "kind: item.collapsed ? 5 : 16;",
-            // Corrections d'audit : pointes du tri
-            // écartées, boucle-un allégée, têtes de
-            // notes pleines plutôt que contours empâtés.
-            "\"M4.8 12.5 V3.8 M3.1 6.2 Q4.8 3.8 6.5 6.2 M11.2 3.5 V12.2 M9.5 9.8 Q11.2 12.2 12.9 9.8\"",
-            "stroke-width: root.kind == 8 ? 1.3px : root.glyph-stroke;",
-            "if root.kind == 11: Path {",
+            "kind: item.favorite ? 18 : 17;",
         ] {
             assert!(ui.contains(requis),
                 "garde glyphes dessinés absente : {requis}");
         }
-        assert!(ui.matches("DrawnGlyph {").count() >= 23,
+        assert!(ui.matches("DrawnGlyph {").count() >= 18,
             "branchements glyphes dessinés incomplets");
         for symbole in [
             "text: \"✕\"", "text: \"↑\"", "text: \"↓\"",
@@ -3736,12 +3720,12 @@ mod tests {
 
     #[test]
     fn ouverture_film_ne_retrecit_jamais_la_fenetre() {
-        // Accueil petit 560×440 : agrandi vers la cible.
+        // État vide petit 560×440 : agrandi vers la cible.
         assert_eq!(
             open_media_window_size(560.0, 440.0, 1900.0, 1015.0,
                                    false, false, false),
             Some((1280.0, 720.0)));
-        // Accueil maximisé / plein écran / réduit : intact.
+        // État vide maximisé / plein écran / réduit : intact.
         for (fs, max, min) in [(true, false, false),
                                (false, true, false),
                                (false, false, true)] {
@@ -4029,43 +4013,41 @@ mod tests {
     }
 
     #[test]
-    fn piste_progression_recent_accueil_bornee() {
-        assert_eq!(home_recent_track_w(760.0), 320.0);
-        assert_eq!(home_recent_track_w(396.0), 320.0);
-        assert_eq!(home_recent_track_w(300.0), 224.0);
-        assert_eq!(home_recent_track_w(76.0), 0.0);
-        assert_eq!(home_recent_track_w(10.0), 0.0);
-        assert_eq!(home_recent_track_w(f32::NAN), 0.0);
-        assert_eq!(home_recent_track_w(f32::INFINITY), 0.0);
+    fn etat_vide_sans_media_nami_sans_accueil() {
+        // Valeurs Nami relevées : icône 56, espacement
+        // 12, titre 16, aide 12, fenêtre 560×440.
+        assert_eq!(EMPTY_W, 560.0);
+        assert_eq!(EMPTY_H, 440.0);
+        assert_eq!(EMPTY_ICON, 56.0);
+        assert_eq!(EMPTY_SPACING, 12.0);
+        assert_eq!(EMPTY_TITLE_FONT, 16.0);
+        assert_eq!(EMPTY_HINT_FONT, 12.0);
         let ui = include_str!("../ui/app.slint")
             .replace("\r\n", "\n");
         for needle in [
-            "width: max(0px, min(parent.width - 76px, 320px));",
-            "background: Palette.veil-25;",
-            "width: parent.width * row.progress;",
+            "width: 56px; height: 56px;",
+            "spacing: 12px;",
+            "font-size: 16px;",
+            "font-size: 12px;",
+            "Déposez une vidéo ici",
+            "Ctrl+O pour ouvrir un fichier",
         ] {
-            assert!(ui.contains(needle), "garde source absente : {needle}");
+            assert!(ui.contains(needle),
+                "état vide Nami absent : {needle}");
         }
-    }
-
-    #[test]
-    fn accueil_cartes_rangées_bouton_image_cadree() {
-        // Capture Redouane 23 déc. 2026 : cartes en
-        // escalier diagonal (division flottante),
-        // bouton Reprendre blanc sans texte, image
-        // Reprendre plein cadre sous voile dur.
-        let ui = include_str!("../ui/app.slint")
-            .replace("\r\n", "\n");
-        for needle in [
-            "Math.floor((i - (root.resume-label",
-            "text: root.resume-shown; font-size: 14px; font-weight: 600; color: Palette.on-accent;",
-            "x: parent.width * 0.52; width: parent.width * 0.48;",
-            "if !root.home-large && row.progress >= 0",
+        // État vide Reprendre supprimé : ni cartes, ni
+        // récents, ni bouton d'ouverture dans l'état
+        // vide (le menu et Ctrl+O restent).
+        for absent in [
+            concat!("Home", "Recent"),
+            concat!("recent-", "card"),
+            concat!("resume-", "card"),
+            concat!("home-", "large"),
+            concat!("Ouvrir un fichier", "…"),
         ] {
-            assert!(ui.contains(needle), "garde source absente : {needle}");
+            assert!(!ui.contains(absent),
+                "accueil revenu dans l'UI : {absent}");
         }
-        assert!(!ui.contains(
-            "visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown; font-size: 14px; font-weight: 600"));
     }
 
     #[test]

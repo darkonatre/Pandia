@@ -36,7 +36,7 @@ mod tests {
         // Visibilité retardée : fermé = absent de l'arbre,
         // pas seulement transparent.
         for needle in [
-            "visible: root.home-shown;",
+            "visible: root.empty-shown;",
             "visible: root.music-shown;",
             "visible: root.title-shown;",
             "visible: root.osc-a11y-shown;",
@@ -59,8 +59,9 @@ mod tests {
     fn controles_principaux_annotes() {
         let ui = ui();
         for needle in [
-            // Accueil + transport + outils OSC.
-            "accessible-label: root.lang-en ? \"Open a file…\"",
+            // État vide sans média + transport + outils OSC.
+            "accessible-description: root.lang-en",
+            "\"Déposez une vidéo ici. Ctrl+O pour ouvrir un fichier.\"",
             "\"Playback controls\"",
             "\"Previous\"",
             "\"Next\"",
@@ -106,13 +107,13 @@ mod tests {
     #[test]
     fn osd_live_unique_et_erreurs_modales_live() {
         let ui = ui();
-        // Une seule copie OSD annoncée (les copies accueil /
-        // modale sont en none), plus l'erreur rognage,
+        // Une seule copie OSD annoncée (les copies état
+        // vide / modale sont en none), plus l'erreur rognage,
         // l'erreur delogo, la notice de la fenêtre
         // Réglages séparée et les pieds compteurs des
         // fenêtres Journal et Inspecteur séparées, plus le
         // bandeau mise à jour (une seule de ses deux
-        // instances accueil/lecture est visible à la fois),
+        // instances sans média/lecture est visible à la fois),
         // progression de téléchargement réseau et les
         // trois compteurs de recherche (playlist,
         // sidebar Historique, fenêtre Historique : une

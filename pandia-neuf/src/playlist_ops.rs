@@ -342,7 +342,7 @@ impl PlaylistAction {
 /// le retrait — l'élément qui prend la place du courant
 /// part en premier — puis en arrière. L'appelant
 /// revérifie l'existence dans cet ordre et joue le
-/// premier lisible ; aucun = accueil, liste conservée.
+/// premier lisible ; aucun = état vide, liste conservée.
 pub fn removal_play_order(len_after: usize, insertion: usize) -> Vec<usize> {
     let insertion = insertion.min(len_after);
     (insertion..len_after)
@@ -783,7 +783,7 @@ mod tests {
             // gauche relâché : candidat glisser avant seuil
             // + clic droit ne doit pas ouvrir le menu que
             // le relâchement gauche lirait par-dessus.
-            "&& !root.playlist-dragging\n                                && !self.pressed\n                                && ((root.playlist-mode && !item.header)\n                                    || root.history-mode)) {",
+            "&& !root.playlist-dragging\n                                && !self.pressed\n                                && (root.playlist-mode\n                                    || root.history-mode)) {",
             // Auto-défilement aux bords pendant le glisser,
             // cible recalculée en coordonnées du contenu.
             "playlist-autoscroll-timer := Timer {",

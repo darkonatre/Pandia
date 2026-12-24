@@ -442,10 +442,6 @@ pub struct ThumbRequest {
     /// les mettra en cache : cache coupé = aucun travail
     /// invisible qui retarderait le scrub suivant.
     pub prefetch: bool,
-    /// Image d'accueil : seek keyframe rapide, l'instant
-    /// exact ne compte pas pour une carte. Seek exact
-    /// seulement pour la miniature de timeline.
-    pub keyframe_only: bool,
 }
 
 /// Ordre des voisins selon le sens du scrub : le pas
@@ -549,7 +545,6 @@ impl ThumbWorker {
                 duration_s,
                 generation: self.generation,
                 prefetch,
-                keyframe_only: false,
             })
             .is_ok()
     }
@@ -560,161 +555,6 @@ impl ThumbWorker {
     pub fn cancel(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.latest.store(self.generation, Ordering::Release);
-    }
-}
-
-/// Travail d'image d'accueil (`home_thumbnails.rs`) :
-/// identité du fichier (chemin+taille+date) portée
-/// jusqu'à la réponse, pour ne jamais poser l'image
-/// d'un film remplacé sur le nouveau titre.
-#[derive(Clone, Debug)]
-pub struct HomeThumbJob {
-    pub identity: String,
-    pub key: ThumbKey,
-    pub seconds: f64,
-    pub duration_s: f64,
-}
-
-#[derive(Debug)]
-pub enum HomeThumbResponse {
-    Ready { identity: String, image: ThumbImage },
-    Failed { identity: String },
-}
-
-/// Thread batch des images d'accueil : séquentiel,
-/// basse priorité (pause entre deux films), annulable
-/// en bloc quand un média démarre ou que l'accueil se
-/// ferme. Son propre second moteur muet, jamais celui
-/// du survol de timeline : un batch d'accueil ne doit
-/// pas retarder une miniature de seek, ni l'inverse.
-pub struct HomeThumbWorker {
-    tx: Sender<(HomeThumbJob, u64)>,
-    latest: Arc<AtomicU64>,
-}
-
-impl HomeThumbWorker {
-    pub fn spawn() -> Option<(Self, Receiver<HomeThumbResponse>)> {
-        let (tx, rx) = std::sync::mpsc::channel::<(HomeThumbJob, u64)>();
-        let (resp_tx, resp_rx) =
-            std::sync::mpsc::channel::<HomeThumbResponse>();
-        let latest = Arc::new(AtomicU64::new(1));
-        let latest_worker = latest.clone();
-        std::thread::Builder::new()
-            .name("pandia-accueil-images".into())
-            .spawn(move || home_worker_loop(rx, resp_tx, latest_worker))
-            .ok()?;
-        Some((Self { tx, latest }, resp_rx))
-    }
-
-    /// Enfile un travail dans le batch courant.
-    /// `false` si le thread est mort (l'interface garde
-    /// les monogrammes et n'insiste pas).
-    pub fn request(&mut self, job: HomeThumbJob) -> bool {
-        let generation = self.latest.load(Ordering::Acquire);
-        self.tx.send((job, generation)).is_ok()
-    }
-
-    /// Annule tout le batch en file et le travail en
-    /// cours (média démarré, accueil fermé, réglage
-    /// coupé) sans tuer le thread : les travaux
-    /// suivants partent sur une nouvelle génération.
-    pub fn cancel(&mut self) {
-        self.latest.fetch_add(1, Ordering::AcqRel);
-    }
-}
-
-fn home_worker_loop(
-    rx: Receiver<(HomeThumbJob, u64)>,
-    resp_tx: Sender<HomeThumbResponse>,
-    latest: Arc<AtomicU64>,
-) {
-    let mut engine: Option<crate::mpv::Mpv> = None;
-    let mut loaded_source = String::new();
-    let mut last_rendered: Option<(String, f64)> = None;
-    let mut applied_transform = String::new();
-    while let Ok((job, generation)) = rx.recv() {
-        if generation != latest.load(Ordering::Acquire) {
-            continue;
-        }
-        let request = ThumbRequest {
-            key: job.key,
-            seconds: job.seconds,
-            duration_s: job.duration_s,
-            generation,
-            prefetch: false,
-            keyframe_only: true,
-        };
-        let outcome = generate(
-            &mut engine,
-            &mut loaded_source,
-            &mut last_rendered,
-            &mut applied_transform,
-            &request,
-            &latest,
-        );
-        // Fondu au noir ou générique à l'instant visé :
-        // un seul second essai 10 s plus loin, jamais
-        // une carte noire si l'image suivante est
-        // lisible (audit conseil 23 déc. 2026).
-        let outcome = match outcome {
-            GenerateOutcome::Ready(image)
-                if crate::home_thumbnails::is_near_black(&image.rgba)
-                    && request.duration_s > request.seconds + 15.0 =>
-            {
-                let retry = ThumbRequest {
-                    key: ThumbKey {
-                        bucket: request.key.bucket + 10,
-                        ..request.key.clone()
-                    },
-                    seconds: request.seconds + 10.0,
-                    ..request.clone()
-                };
-                match generate(
-                    &mut engine,
-                    &mut loaded_source,
-                    &mut last_rendered,
-                    &mut applied_transform,
-                    &retry,
-                    &latest,
-                ) {
-                    GenerateOutcome::Ready(brighter)
-                        if !crate::home_thumbnails::is_near_black(
-                            &brighter.rgba) =>
-                    {
-                        GenerateOutcome::Ready(brighter)
-                    }
-                    _ => GenerateOutcome::Ready(image),
-                }
-            }
-            other => other,
-        };
-        match outcome {
-            GenerateOutcome::Ready(image) => {
-                let _ = resp_tx.send(HomeThumbResponse::Ready {
-                    identity: job.identity,
-                    image,
-                });
-            }
-            GenerateOutcome::Failed => {
-                let _ = resp_tx.send(HomeThumbResponse::Failed {
-                    identity: job.identity,
-                });
-            }
-            GenerateOutcome::Superseded => {}
-            GenerateOutcome::EngineDead => {
-                let _ = resp_tx.send(HomeThumbResponse::Failed {
-                    identity: job.identity,
-                });
-                break;
-            }
-        }
-        // Basse priorité : l'accueil attend, la lecture
-        // et le survol de timeline passent d'abord.
-        std::thread::sleep(Duration::from_millis(30));
-    }
-    if let Some(mut mpv) = engine {
-        mpv.teardown_render_sw();
-        mpv.shutdown();
     }
 }
 
@@ -875,8 +715,7 @@ fn worker_loop(
                         duration_s: request.duration_s,
                         generation: request.generation,
                         prefetch: false,
-                        keyframe_only: false,
-                    };
+                            };
                     match generate(
                         &mut engine,
                         &mut loaded_source,
@@ -956,9 +795,8 @@ enum WaitPhase {
     /// `END_FILE` raison STOP pour l'ancien fichier
     /// AVANT `FILE_LOADED` du nouveau (prouvé sur le PC
     /// de Redouane le 24 déc. 2026, séquence 7/2 puis
-    /// 6 puis 8). Le traiter en échec ne laissait
-    /// réussir que la première image du batch accueil,
-    /// toutes les suivantes restaient en monogramme.
+    /// 6 puis 8). Le traiter en échec faisait échouer
+    /// tout chargement suivant le premier.
     Load,
     /// Seek dans le fichier chargé : toute fin de
     /// fichier est un vrai échec de la miniature.
@@ -1124,7 +962,7 @@ fn generate(
     for _pass in 0..passes {
         drain_events(mpv);
         let target = format!("{:.3}", request.seconds.max(0.0));
-        let seek_mode = if request.keyframe_only { "absolute+keyframes" } else { "absolute+exact" };
+        let seek_mode = "absolute+exact";
         if mpv.command(&["seek", &target, seek_mode]) < 0 {
             return GenerateOutcome::Failed;
         }
@@ -1178,14 +1016,8 @@ fn generate(
         // un ±5 s aveugle : le seek exact atterrit à
         // l'instant demandé (prouvé), tout écart au-delà
         // d'un demi-pas est une image mensongère.
-        let tolerance = if request.keyframe_only {
-            // Keyframe voisine acceptée pour une carte :
-            // quelques secondes d'écart, jamais un autre
-            // chapitre du film.
-            15.0
-        } else {
-            (bucket_step_s(request.duration_s) * 0.5).max(0.75)
-        };
+        let tolerance =
+            (bucket_step_s(request.duration_s) * 0.5).max(0.75);
         if (pos - request.seconds).abs() > tolerance {
             return GenerateOutcome::Failed;
         }
@@ -1249,8 +1081,7 @@ mod tests {
         // END_FILE raison STOP (7/2) de l'ancien film
         // avant FILE_LOADED (8) du nouveau. L'ancien
         // code échouait là : seule la première image
-        // du batch accueil réussissait, les cartes
-        // suivantes restaient en monogramme.
+        // réussissait, les suivantes échouaient.
         let load = [EV_FILE_LOADED];
         assert_eq!(
             wait_decision(WaitPhase::Load, &load, EV_END_FILE, Some(2)),
@@ -1263,7 +1094,7 @@ mod tests {
         );
         // Fichier illisible : ERROR (4) ou EOF (0)
         // échouent tout de suite, pas après le délai
-        // complet par carte.
+        // complet par miniature.
         for reason in [0, 3, 4, 5] {
             assert_eq!(
                 wait_decision(
@@ -1301,7 +1132,7 @@ mod tests {
 
     #[test]
     fn sequence_chargement_batch_trois_films() {
-        // Batch accueil : chaque remplacement rejoue
+        // Chargements enchaînés : chaque remplacement rejoue
         // END_FILE STOP puis FILE_LOADED ; aucun film
         // après le premier ne doit échouer sur l'ancien.
         let load = [EV_FILE_LOADED];

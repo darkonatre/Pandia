@@ -6,7 +6,7 @@
 //!
 //! Ce module est pur : il ne connaît ni Slint ni libmpv.
 //! La version vient de `CARGO_PKG_VERSION` (le `Cargo.toml`
-//! du lecteur neuf), source unique : ni l'accueil, ni la
+//! du lecteur neuf), source unique : ni l'état vide, ni la
 //! carte, ni le diagnostic ne recopient un numéro en dur.
 //! Les crédits disent exactement ce qui fait tourner
 //! Pandia — Rust, Slint, libmpv (mpv) — et ce que la
@@ -14,7 +14,7 @@
 //! réimplémenté, aucun code ni asset Apple/IINA repris,
 //! coloris IINA monochromes, aucun bleu, seul le panda détouré gardé.
 
-/// Nom affiché partout (accueil, carte, diagnostic).
+/// Nom affiché partout (fenêtre, carte, diagnostic).
 pub const APP_NAME: &str = "Pandia";
 
 /// Référence de design copiée au maximum, jamais un asset.
@@ -25,14 +25,6 @@ pub const REFERENCE: &str = "IINA 1.5.2";
 /// l'interface passe par ici.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
-}
-
-/// Ligne de version de l'accueil, composée depuis la
-/// version réelle : « Version X.Y.Z », comme la welcome
-/// IINA (titre + version secondaire, aucune mention de
-/// la référence de copie sur une surface produit).
-pub fn home_line(_lang_en: bool) -> String {
-    format!("Version {}", version())
 }
 
 /// Contenu textuel de la fenêtre, dans la langue courante.
@@ -74,12 +66,12 @@ pub fn content(lang_en: bool) -> AboutContent {
                 "Signed network update channel (disabled until distribution configures it).".into(),
                 "Package release notes in the update banner and confirmation.".into(),
                 "Actionable update banner at startup: Install, Later or Skip this version.".into(),
-                "Home recents: keyboard selection, resume progress and hover removal.".into(),
+                "Empty state without media: drop hint and Ctrl+O, no home screen.".into(),
                 "Title path menu: parent folders, copy path and new window.".into(),
                 "Separate Inspector, Log, Settings and History windows.".into(),
                 "Actionable screenshot OSD: Reveal, Edit and Delete.".into(),
                 "Complete playlist menu: play next, associated subtitles and trash.".into(),
-                "Paste files or an address with Ctrl+V, including on the home screen.".into(),
+                "Paste files or an address with Ctrl+V, including on the empty state.".into(),
                 "Thin title bar with pin, movable floating bar and compact interface.".into(),
             ],
         }
@@ -101,12 +93,12 @@ pub fn content(lang_en: bool) -> AboutContent {
                 "Canal de mise à jour réseau signé (désactivé tant que la distribution ne le configure pas).".into(),
                 "Notes de version du paquet dans le bandeau de mise à jour et la confirmation.".into(),
                 "Bandeau de mise à jour actionnable au démarrage : Installer, Plus tard ou Ignorer cette version.".into(),
-                "Récents de l’accueil : sélection clavier, progression de reprise et retrait au survol.".into(),
+                "État vide sans média : dépôt et Ctrl+O, aucun écran d’accueil.".into(),
                 "Menu chemin du titre : dossiers parents, copie du chemin et nouvelle fenêtre.".into(),
                 "Fenêtres séparées Inspecteur, Journal, Réglages et Historique.".into(),
                 "OSD capture actionnable : Révéler, Éditer et Supprimer.".into(),
                 "Menu playlist complet : jouer ensuite, sous-titres associés et corbeille.".into(),
-                "Coller des fichiers ou une adresse avec Ctrl+V, accueil compris.".into(),
+                "Coller des fichiers ou une adresse avec Ctrl+V, état vide compris.".into(),
                 "Barre de titre fine avec épingle, barre flottante déplaçable et interface compacte.".into(),
             ],
         }
@@ -289,18 +281,6 @@ mod tests {
         assert!(version()
             .chars()
             .all(|c| c.is_ascii_digit() || c == '.'));
-    }
-
-    #[test]
-    fn ligne_accueil_composee_depuis_la_version() {
-        assert_eq!(
-            home_line(false),
-            format!("Version {}", version())
-        );
-        assert_eq!(
-            home_line(true),
-            format!("Version {}", version())
-        );
     }
 
     #[test]

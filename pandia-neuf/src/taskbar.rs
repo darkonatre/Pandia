@@ -591,7 +591,7 @@ impl Taskbar {
 
     /// Barre haute fusionnée sans bordure
     /// (window_chrome.rs) : pose la sous-classe dès
-    /// l'accueil (le tirage des bords ne peut pas
+    /// l'état vide (le tirage des bords ne peut pas
     /// attendre le premier média) et publie la
     /// géométrie physique de la ligne pour le
     /// hit-test `WM_NCHITTEST`, Snap Layouts compris

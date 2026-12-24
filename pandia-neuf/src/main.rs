@@ -96,7 +96,7 @@ static RENDER_INIT_PENDING: AtomicBool = AtomicBool::new(false);
 static RENDER_SETTLED: AtomicBool = AtomicBool::new(false);
 
 /// Moteur libmpv en cours de démarrage différé : la
-/// fenêtre d'accueil s'affiche d'abord (double-clic =
+/// fenêtre sans média s'affiche d'abord (double-clic =
 /// fenêtre immédiate, pas une console noire pendant le
 /// chargement de la DLL de 123 Mo sur HDD, vidéo du
 /// 20 déc. 2026), le moteur arrive ensuite par minuterie.
@@ -473,415 +473,12 @@ fn install_crash_log() {
     }));
 }
 
-thread_local! {
-    /// Sélection clavier des récents de l'accueil, par
-    /// identité de chemin (history::HomeSelection) :
-    /// thread interface seulement, comme l'animation de
-    /// fenêtre. Lue par refresh_recents, déplacée par le
-    /// clavier, réconciliée après un retrait.
-    static HOME_SELECTION: RefCell<pandia_neuf::history::HomeSelection> =
-        const { RefCell::new(pandia_neuf::history::HomeSelection::new_const()) };
-}
-
-/// État interface des vraies images d'accueil
-/// (home_thumbnails.rs) : cache mémoire borné par
-/// identité de fichier, échecs et travaux en cours
-/// bornés, thread batch paresseux. Thread interface
-/// seulement, comme la sélection accueil.
-struct HomeThumbUi {
-    worker: Option<pandia_neuf::seek_thumbnails::HomeThumbWorker>,
-    rx: Option<std::sync::mpsc::Receiver<
-        pandia_neuf::seek_thumbnails::HomeThumbResponse>>,
-    cache: std::collections::VecDeque<(String, slint::Image, usize)>,
-    cache_bytes: usize,
-    failed: std::collections::VecDeque<String>,
-    pending: Vec<String>,
-    enabled: bool,
-    spawn_failed: bool,
-    last_check: Option<std::time::Instant>,
-}
-
-impl HomeThumbUi {
-    const fn new() -> Self {
-        Self {
-            worker: None,
-            rx: None,
-            cache: std::collections::VecDeque::new(),
-            cache_bytes: 0,
-            failed: std::collections::VecDeque::new(),
-            pending: Vec::new(),
-            enabled: true,
-            spawn_failed: false,
-            last_check: None,
-        }
-    }
-    fn cached(&self, identity: &str) -> Option<slint::Image> {
-        self.cache.iter()
-            .find(|(id, _, _)| id == identity)
-            .map(|(_, image, _)| image.clone())
-    }
-}
-
-thread_local! {
-    static HOME_THUMBS: RefCell<HomeThumbUi> =
-        const { RefCell::new(HomeThumbUi::new()) };
-}
-
-/// Identité d'image d'un récent : métadonnées réelles
-/// du fichier, `None` si absent ou illisible (le
-/// monogramme reste, aucun travail enfilé).
-fn home_thumb_identity(path: &str) -> Option<String> {
-    let meta = std::fs::metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    let mtime = meta.modified().ok()?
-        .duration_since(std::time::UNIX_EPOCH).ok()?
-        .as_nanos();
-    Some(pandia_neuf::home_thumbnails::identity(
-        path, meta.len(), mtime))
-}
-
-/// Enfile les images manquantes du batch accueil :
-/// déjà en cache, déjà échouées ou déjà en cours =
-/// aucun doublon de travail.
-fn enqueue_home_thumbs(
-    jobs: Vec<pandia_neuf::seek_thumbnails::HomeThumbJob>,
-) {
-    if jobs.is_empty() {
-        return;
-    }
-    HOME_THUMBS.with(|cell| {
-        let Ok(mut ui) = cell.try_borrow_mut() else { return };
-        if !ui.enabled || ui.spawn_failed {
-            return;
-        }
-        if ui.worker.is_none() {
-            match pandia_neuf::seek_thumbnails::HomeThumbWorker::spawn() {
-                Some((worker, rx)) => {
-                    ui.worker = Some(worker);
-                    ui.rx = Some(rx);
-                }
-                None => {
-                    ui.spawn_failed = true;
-                    return;
-                }
-            }
-        }
-        for job in jobs {
-            if ui.cached(&job.identity).is_some()
-                || ui.failed.iter().any(|id| id == &job.identity)
-                || ui.pending.iter().any(|id| id == &job.identity)
-            {
-                continue;
-            }
-            let identity = job.identity.clone();
-            let sent = ui.worker.as_mut()
-                .is_some_and(|worker| worker.request(job));
-            if sent {
-                ui.pending.push(identity);
-            } else {
-                ui.spawn_failed = true;
-                ui.worker = None;
-                ui.rx = None;
-                ui.pending.clear();
-                break;
-            }
-        }
-    });
-}
-
-/// Draine les réponses du batch accueil (minuterie
-/// 16 ms partagée avec les miniatures de seek) et
-/// relance un batch quand la grande fenêtre montre
-/// des cartes sans image. Média en lecture : batch
-/// annulé, la lecture passe d'abord.
-fn poll_home_thumbnails(
-    app: &App,
-    history: &Rc<RefCell<History>>,
-    prefs: &Rc<RefCell<Preferences>>,
-) {
-    use pandia_neuf::home_thumbnails as home;
-    use pandia_neuf::seek_thumbnails::HomeThumbResponse;
-    let enabled = thumbnail_settings(&prefs.borrow()).enabled;
-    let mut changed = false;
-    HOME_THUMBS.with(|cell| {
-        let Ok(mut ui) = cell.try_borrow_mut() else { return };
-        if ui.enabled != enabled {
-            ui.enabled = enabled;
-            if !enabled {
-                if let Some(worker) = ui.worker.as_mut() {
-                    worker.cancel();
-                }
-                ui.pending.clear();
-                ui.cache.clear();
-                ui.cache_bytes = 0;
-                ui.failed.clear();
-                changed = true;
-            }
-        }
-        // Retour sur l'accueil après une lecture :
-        // les échecs d'images sont réarmés (disque en
-        // veille réveillé entre-temps), un nouvel
-        // essai par cycle de lecture, jamais en boucle
-        // sur l'accueil même.
-        if app.get_has_media() && !ui.failed.is_empty() {
-            ui.failed.clear();
-        }
-        if app.get_has_media() && !ui.pending.is_empty() {
-            if let Some(worker) = ui.worker.as_mut() {
-                worker.cancel();
-            }
-            ui.pending.clear();
-        }
-        let responses: Vec<HomeThumbResponse> = match ui.rx.as_ref() {
-            Some(rx) => {
-                let mut out = Vec::new();
-                while let Ok(response) = rx.try_recv() {
-                    out.push(response);
-                    if out.len() >= 4 {
-                        break;
-                    }
-                }
-                out
-            }
-            None => Vec::new(),
-        };
-        for response in responses {
-            match response {
-                HomeThumbResponse::Ready { identity, image } => {
-                    ui.pending.retain(|id| id != &identity);
-                    if ui.cached(&identity).is_none() {
-                        let bytes = image.rgba.len();
-                        let mut buffer =
-                            slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(
-                                image.width, image.height);
-                        buffer.make_mut_bytes()
-                            .copy_from_slice(&image.rgba);
-                        ui.cache.push_back((
-                            identity,
-                            slint::Image::from_rgba8(buffer),
-                            bytes,
-                        ));
-                        ui.cache_bytes += bytes;
-                        while ui.cache.len() > home::CACHE_MAX_ENTRIES
-                            || ui.cache_bytes > home::CACHE_MAX_BYTES
-                        {
-                            match ui.cache.pop_front() {
-                                Some((_, _, old)) => {
-                                    ui.cache_bytes =
-                                        ui.cache_bytes.saturating_sub(old);
-                                }
-                                None => break,
-                            }
-                        }
-                        changed = true;
-                    }
-                }
-                HomeThumbResponse::Failed { identity } => {
-                    ui.pending.retain(|id| id != &identity);
-                    if !ui.failed.iter().any(|id| id == &identity) {
-                        ui.failed.push_back(identity);
-                        while ui.failed.len() > home::FAILED_MAX {
-                            ui.failed.pop_front();
-                        }
-                    }
-                }
-            }
-        }
-    });
-    if changed && !app.get_has_media() {
-        refresh_recents(app, history);
-        return;
-    }
-    // Grande fenêtre sans média : cartes visibles sans
-    // image ni échec ni travail en cours = nouveau
-    // batch (contrôle throttlé, métadonnées bornées
-    // aux premières cartes).
-    if !enabled || app.get_has_media() || !app.get_home_large() {
-        return;
-    }
-    let due = HOME_THUMBS.with(|cell| {
-        let Ok(mut ui) = cell.try_borrow_mut() else { return false };
-        let now = std::time::Instant::now();
-        if ui.last_check.is_some_and(|at| {
-            now.duration_since(at) < std::time::Duration::from_millis(500)
-        }) {
-            return false;
-        }
-        ui.last_check = Some(now);
-        true
-    });
-    if !due {
-        return;
-    }
-    let missing = {
-        let history = history.borrow();
-        history.recents.iter().take(home::MAX_HOME_THUMBS).any(|r| {
-            let kind = pandia_neuf::history::HomeRecentKind::of(r).code();
-            if !home::eligible(kind, &r.path) {
-                return false;
-            }
-            let Some(identity) = home_thumb_identity(&r.path) else {
-                return false;
-            };
-            HOME_THUMBS.with(|cell| {
-                cell.try_borrow().is_ok_and(|ui| {
-                    ui.cached(&identity).is_none()
-                        && !ui.failed.iter().any(|id| id == &identity)
-                        && !ui.pending.iter().any(|id| id == &identity)
-                })
-            })
-        })
-    };
-    if missing {
-        refresh_recents(app, history);
-    }
-}
-
-fn refresh_recents(app: &App, history: &Rc<RefCell<History>>) {
-    // Instantané possédé, emprunt relâché AVANT les set_* :
-    // aucun emprunt ne traverse un appel vers l'interface.
-    let en = app.get_lang_en();
-    let now = pandia_neuf::history::now_unix();
-    let (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram, home_jobs, resume_image) = {
-        let history = history.borrow();
-        let selected = HOME_SELECTION.with(|sel| {
-            sel.try_borrow().ok().and_then(|sel| sel.index(&history.recents))
-        });
-        // Titres propres d'abord : les doublons de titre
-        // (deux Clayface 2026) reçoivent un détail qui les
-        // distingue, variante puis durée puis dossier.
-        let titles: Vec<String> = history
-            .recents
-            .iter()
-            .map(|r| {
-                pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
-                    .unwrap_or_else(|| r.media_title().to_string())
-            })
-            .collect();
-        let details =
-            pandia_neuf::history::home_recent_details(&history.recents, &titles, now, en);
-        // Vraies images locales des premières cartes :
-        // identité par fichier, image en cache si elle
-        // existe, travail batch sinon (enfilé après
-        // relâchement des emprunts, grande fenêtre et
-        // accueil seulement).
-        let identities: Vec<Option<String>> = history.recents.iter()
-            .take(pandia_neuf::home_thumbnails::MAX_HOME_THUMBS)
-            .map(|r| {
-                let kind =
-                    pandia_neuf::history::HomeRecentKind::of(r).code();
-                if pandia_neuf::home_thumbnails::eligible(kind, &r.path) {
-                    home_thumb_identity(&r.path)
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let images: Vec<Option<slint::Image>> = identities.iter()
-            .map(|identity| {
-                identity.as_ref().and_then(|identity| {
-                    HOME_THUMBS.with(|cell| {
-                        cell.try_borrow().ok()
-                            .and_then(|ui| ui.cached(identity))
-                    })
-                })
-            })
-            .collect();
-        let jobs: Vec<pandia_neuf::seek_thumbnails::HomeThumbJob> =
-            history.recents.iter()
-                .take(pandia_neuf::home_thumbnails::MAX_HOME_THUMBS)
-                .enumerate()
-                .filter_map(|(i, r)| {
-                    let identity = identities.get(i)?.clone()?;
-                    if images.get(i).is_some_and(|image| image.is_some()) {
-                        return None;
-                    }
-                    Some(pandia_neuf::seek_thumbnails::HomeThumbJob {
-                        identity,
-                        key: pandia_neuf::seek_thumbnails::ThumbKey {
-                            source: r.path.clone(),
-                            bucket: pandia_neuf::home_thumbnails::capture_seconds(
-                                r.position_s, r.duration_s) as i64,
-                            width_px:
-                                pandia_neuf::home_thumbnails::RENDER_WIDTH_PX,
-                            transform: String::new(),
-                        },
-                        seconds: pandia_neuf::home_thumbnails::capture_seconds(
-                            r.position_s, r.duration_s),
-                        duration_s: r.duration_s,
-                    })
-                })
-                .collect();
-        let rows: Vec<HomeRecent> = history
-            .recents
-            .iter()
-            .enumerate()
-            .map(|(i, r)| HomeRecent {
-                title: titles[i].clone().into(),
-                detail: details[i].clone().into(),
-                kind: pandia_neuf::history::HomeRecentKind::of(r).code(),
-                selected: selected == Some(i),
-                progress: if r.resume_at().is_some() {
-                    r.progress()
-                } else {
-                    -1.0
-                },
-                monogram: pandia_neuf::launch::logo_initials(&titles[i]).into(),
-                image: images.get(i).cloned().flatten()
-                    .unwrap_or_default(),
-                has_image: images.get(i)
-                    .is_some_and(|image| image.is_some()),
-            })
-            .collect();
-        let resume_title = history.recents.first()
-            .filter(|r| r.resume_at().is_some())
-            .map(|_| titles[0].clone()).unwrap_or_default();
-        let resume_detail = history.recents.first()
-            .filter(|r| r.resume_at().is_some())
-            .map(|_| details[0].clone()).unwrap_or_default();
-        let resume_progress = history.recents.first()
-            .filter(|r| r.resume_at().is_some())
-            .map(|r| r.progress()).unwrap_or(-1.0);
-        let resume_monogram = if resume_title.is_empty() { String::new() }
-            else { pandia_neuf::launch::logo_initials(&resume_title) };
-        let resume = history.recents.first()
-            .and_then(|r| r.resume_at().map(|at| {
-                let clean = pandia_neuf::menus::home_media_label(&r.path, Some(&r.title))
-                    .unwrap_or_else(|| r.media_title().to_string());
-                if en {
-                    format!("Resume {clean} at {}", pandia_neuf::fmt_time(at))
-                } else {
-                    format!("Reprendre {clean} à {}", pandia_neuf::fmt_time(at))
-                }
-            }))
-            .unwrap_or_default();
-        (rows, resume, selected, resume_title, resume_detail, resume_progress, resume_monogram, jobs, images.into_iter().next().flatten())
-    };
-    app.set_recent_rows(slint::ModelRc::new(slint::VecModel::from(rows)));
-    app.set_recent_selected(selected.map(|i| i as i32).unwrap_or(-1));
-    app.set_resume_label(resume.into());
-    app.set_resume_title(resume_title.into());
-    app.set_resume_detail(resume_detail.into());
-    app.set_resume_progress(resume_progress);
-    app.set_resume_monogram(resume_monogram.into());
-    app.set_resume_has_image(resume_image.is_some());
-    if let Some(image) = resume_image {
-        app.set_resume_image(image);
-    }
-    if app.get_home_large() && !app.get_has_media() {
-        enqueue_home_thumbs(home_jobs);
-    }
-}
-
 /// Retire une entrée d'historique par indice réel :
-/// chemin unique de l'accueil (✕ au survol, Suppr
-/// clavier) et du panneau/fenêtre Historique. Entrée
+/// chemin unique du panneau/fenêtre Historique. Entrée
 /// seulement, jamais le fichier ; persistance atomique
 /// immédiate, échec = retour à l'historique d'avant et
 /// notice claire, rien de différent entre l'écran et
-/// le disque. La sélection accueil passe au voisin.
+/// le disque.
 fn remove_history_entry_at(
     app: &App,
     history: &Rc<RefCell<History>>,
@@ -894,11 +491,6 @@ fn remove_history_entry_at(
     let snapshot = history.borrow().clone();
     match snapshot.save_to(history_path) {
         Ok(()) => {
-            HOME_SELECTION.with(|sel| {
-                if let Ok(mut sel) = sel.try_borrow_mut() {
-                    sel.reconcile_after_removal(&snapshot.recents, index);
-                }
-            });
             app.set_notice(if app.get_lang_en() {
                 format!(
                     "Removed from history: {} (file kept)",
@@ -918,7 +510,6 @@ fn remove_history_entry_at(
                 app.get_lang_en()).into());
         }
     }
-    refresh_recents(app, history);
     true
 }
 
@@ -1194,7 +785,7 @@ fn row_snapshot(
             .iter()
             .map(|item| item.path.to_string_lossy().into_owned())
             .collect(),
-        RowKind::History | RowKind::Home => history
+        RowKind::History => history
             .recents
             .iter()
             .map(|entry| entry.path.clone())
@@ -1313,7 +904,6 @@ fn panel_row(label: String, accessible_label: String,
         value: value.into(),
         kind, checkable, checked, header, enabled,
         browse: false,
-        logo_initials: "".into(),
         browse_label: "".into(),
         missing: false,
         selected: false,
@@ -1329,9 +919,6 @@ fn panel_row(label: String, accessible_label: String,
         eq_gains: Default::default(),
         eq_values: Default::default(),
         eq_labels: Default::default(),
-        grouped: false,
-        group_first: false,
-        group_last: false,
         can_move_up: false,
         can_move_down: false,
         favorite: false,
@@ -1957,8 +1544,7 @@ fn publish_menu(app: &App, view: Option<MenuView>, scroll_root: f32) {
 /// Finder / gestionnaire de fichiers du système.
 /// Afficher un chemin de ligne dans l'Explorateur,
 /// refus dits : flux distant, fichier disparu. Chemin
-/// unique du menu de ligne et du bouton dossier au
-/// survol des récents de l'accueil.
+/// unique du menu de ligne et du menu de ligne historique.
 fn show_path_in_explorer(app: &App, path: &str) {
     if path.contains("://") {
         app.set_notice(video_notice(
@@ -3409,7 +2995,7 @@ fn toggle_aspect_lock(
         return;
     }
     // Revérifié au clic (menu/panneau peut être périmé) :
-    // vidéo en cours seulement, pas accueil, pas audio
+    // vidéo en cours seulement, pas sans média, pas audio
     // seul/musique.
     let current = logical_window_size(app);
     let dims = display_dims(player);
@@ -4194,14 +3780,14 @@ fn apply_window_size(
 }
 
 /// Première ouverture d'un film (fichier et URL, même
-/// chemin) : agrandit seulement depuis l'accueil petit
+/// chemin) : agrandit seulement depuis l'état vide petit
 /// vers la cible layout bornée à l'écran, position ramenée
 /// dans la zone de travail si l'agrandissement débordait.
 /// Maximisé, plein écran, réduit, fenêtre déjà grande,
 /// musique/mini, transition musique en cours ou média déjà
 /// présent : géométrie en cours intacte, jamais le
 /// rétrécissement 1280×720 inconditionnel du défaut écran
-/// du 22 déc. (accueil plein écran réduit aux deux tiers).
+/// du 22 déc. (état vide plein écran réduit aux deux tiers).
 fn grow_window_for_open(
     app: &App,
     lock: &Rc<std::cell::Cell<pandia_neuf::aspect_lock::AspectLock>>,
@@ -4647,7 +4233,7 @@ fn window_animation_running() -> bool {
 }
 
 /// Annule le glissement en cours (pose instantanée,
-/// accueil, geste utilisateur : le plus récent gagne).
+/// état vide, geste utilisateur : le plus récent gagne).
 fn cancel_window_animation() {
     WINDOW_ANIMATION.with(|anim| {
         if let Ok(mut anim) = anim.try_borrow_mut() {
@@ -4769,7 +4355,7 @@ fn start_window_animation(
 /// différées à l'arrivée, propriétés d'interface et
 /// premier plan immédiats pour que le contenu suive),
 /// sinon pose instantanée comme avant (glisser du bord,
-/// accueil, réglage Animations coupé, maximisé/plein
+/// état vide, réglage Animations coupé, maximisé/plein
 /// écran/réduit). Le verrou d'aspect est prévenu de
 /// chaque taille posée par nous, pas intermédiaires
 /// compris.
@@ -4823,20 +4409,20 @@ fn apply_music_transition(
         match transition.action {
             WindowAction::None => {}
             WindowAction::Welcome => {
-                // Accueil recadré dans la zone de travail : un
+                // État vide recadré dans la zone de travail : un
                 // carré musique ancré bas-droite ne doit pas
-                // rouvrir l'accueil à moitié hors écran.
+                // rouvrir l'état vide à moitié hors écran.
                 let work = work_rect(app);
                 let current = window_rect(app);
                 let rect = pandia_neuf::music_mode::WindowRect::new(
                     current
                         .x
-                        .clamp(work.x, (work.x + work.w - pandia_neuf::layout::WELCOME_W).max(work.x)),
+                        .clamp(work.x, (work.x + work.w - pandia_neuf::layout::EMPTY_W).max(work.x)),
                     current
                         .y
-                        .clamp(work.y, (work.y + work.h - pandia_neuf::layout::WELCOME_H).max(work.y)),
-                    pandia_neuf::layout::WELCOME_W,
-                    pandia_neuf::layout::WELCOME_H,
+                        .clamp(work.y, (work.y + work.h - pandia_neuf::layout::EMPTY_H).max(work.y)),
+                    pandia_neuf::layout::EMPTY_W,
+                    pandia_neuf::layout::EMPTY_H,
                 );
                 if app.window().is_fullscreen() {
                     app.window().set_fullscreen(false);
@@ -5280,24 +4866,14 @@ fn publish_log_window_state(
     }
 }
 
-/// Entrée playlist libmpv : chemin ou adresse, plus les
-/// en-têtes HTTP propres à cette chaîne (vides pour un
-/// fichier local ou un flux sans directive). Chaque
-/// `loadfile` les pose en options par fichier : posées
-/// pendant la lecture de cet élément seul, restaurées
-/// par libmpv ensuite, jamais héritées par le suivant.
-type MpvEntry = (String, pandia_neuf::launch::HttpHeaders);
+/// Entrée playlist libmpv : chemin ou adresse, tel
+/// quel (aucun en-tête HTTP par chaîne : IPTV
+/// supprimée, absent de Nami).
+type MpvEntry = String;
 
-/// `loadfile` avec les en-têtes par fichier de
-/// l'élément (forme historique sans en-tête). Aucune
-/// valeur n'est journalisée ici ni ailleurs.
-fn loadfile_command(
-    m: &Mpv,
-    path: &str,
-    flags: &str,
-    headers: &pandia_neuf::launch::HttpHeaders,
-) -> i32 {
-    let args = pandia_neuf::launch::mpv_loadfile_args(path, flags, headers);
+/// `loadfile` simple, sans option par fichier.
+fn loadfile_command(m: &Mpv, path: &str, flags: &str) -> i32 {
+    let args = pandia_neuf::launch::mpv_loadfile_args(path, flags);
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     m.command(&refs)
 }
@@ -5306,31 +4882,20 @@ fn loadfile_command(
 fn playlist_entries(pl: &Playlist) -> Vec<MpvEntry> {
     pl.items()
         .iter()
-        .map(|it| (
-            it.path.to_string_lossy().into_owned(),
-            it.headers.clone(),
-        ))
+        .map(|it| it.path.to_string_lossy().into_owned())
         .collect()
 }
 
 /// Entrées libmpv pour des chemins déjà calculés
-/// (corbeille : restants, reprise), en-têtes retrouvés
-/// dans le modèle par chemin exact ; chemin inconnu du
-/// modèle = aucun en-tête, jamais ceux d'un autre.
-fn entries_for_paths(pl: &Playlist, paths: &[String]) -> Vec<MpvEntry> {
-    paths.iter().map(|path| {
-        let headers = pl.items().iter()
-            .find(|it| it.path.to_string_lossy() == path.as_str())
-            .map(|it| it.headers.clone())
-            .unwrap_or_default();
-        (path.clone(), headers)
-    }).collect()
+/// (corbeille : restants, reprise) : les chemins tels
+/// quels, dans l'ordre donné.
+fn entries_for_paths(_pl: &Playlist, paths: &[String]) -> Vec<MpvEntry> {
+    paths.to_vec()
 }
 
 /// Reconstruit la playlist libmpv en miroir exact de
-/// `entries` (en-têtes par fichier compris), puis joue
-/// `play_index` si demandé (sinon rien
-/// ne joue : accueil avec liste conservée). Sert après une
+/// `entries`, puis joue `play_index` si demandé (sinon
+/// rien ne joue : état vide, liste conservée). Sert après une
 /// mise à la corbeille (élément suivant) et pour la reprise
 /// après échec (même film, même place). Si l'ajout de
 /// l'élément à jouer échoue, repli `loadfile replace` sur
@@ -5349,13 +4914,13 @@ fn rebuild_mpv_playlist(
     m.command(&["stop"]);
     m.command(&["playlist-clear"]);
     let mut appended: Vec<bool> = Vec::with_capacity(entries.len());
-    for (path, headers) in entries {
-        appended.push(loadfile_command(m, path, "append", headers) >= 0);
+    for path in entries {
+        appended.push(loadfile_command(m, path, "append") >= 0);
     }
     let Some(index) = play_index else {
         return Ok(());
     };
-    let Some((target, target_headers)) = entries.get(index) else {
+    let Some(target) = entries.get(index) else {
         return Err("Élément suivant introuvable dans la liste".into());
     };
     if appended.get(index).copied().unwrap_or(false) {
@@ -5364,7 +4929,7 @@ fn rebuild_mpv_playlist(
         if m.command(&["playlist-play-index", &format!("{mpv_index}")]) < 0 {
             return Err("Lecture de l'élément suivant impossible".into());
         }
-    } else if loadfile_command(m, target, "replace", target_headers) < 0 {
+    } else if loadfile_command(m, target, "replace") < 0 {
         return Err("Lecture de l'élément suivant impossible".into());
     }
     m.set_flag("pause", paused);
@@ -5635,43 +5200,25 @@ fn play_playlist_step(
     };
     match target {
         Some(index) => {
-            // En-têtes complétés après l'entrée libmpv :
-            // reconstruire (chaque élément repart avec ses
-            // options par fichier) plutôt que jouer
-            // l'ancienne entrée sans en-têtes.
-            let stale = playlist.borrow().headers_not_in_mpv(index);
-            let rc = if stale && current != Some(index) {
-                let entries = playlist_entries(&playlist.borrow());
-                match rebuild_mpv_playlist(
-                    player, &entries, Some(index), false)
-                {
-                    Ok(()) => {
-                        playlist.borrow_mut().mark_all_headers_in_mpv();
-                        0
+            let rc = match player.borrow().as_ref() {
+                Some(m) => {
+                    // Seul lisible en boucle liste : relire
+                    // le courant depuis le début plutôt que
+                    // dépendre d'un play-index sur lui-même.
+                    let rc = if current == Some(index) {
+                        m.command(&["seek", "0", "absolute"])
+                    } else {
+                        m.command(&[
+                            "playlist-play-index",
+                            &format!("{index}"),
+                        ])
+                    };
+                    if rc >= 0 {
+                        m.set_flag("pause", false);
                     }
-                    Err(_) => -1,
+                    rc
                 }
-            } else {
-                match player.borrow().as_ref() {
-                    Some(m) => {
-                        // Seul lisible en boucle liste : relire
-                        // le courant depuis le début plutôt que
-                        // dépendre d'un play-index sur lui-même.
-                        let rc = if current == Some(index) {
-                            m.command(&["seek", "0", "absolute"])
-                        } else {
-                            m.command(&[
-                                "playlist-play-index",
-                                &format!("{index}"),
-                            ])
-                        };
-                        if rc >= 0 {
-                            m.set_flag("pause", false);
-                        }
-                        rc
-                    }
-                    None => -1,
-                }
+                None => -1,
             };
             if rc < 0 {
                 app.set_notice(video_notice(
@@ -6028,10 +5575,8 @@ fn sync_playlist_removal(
     paused: bool,
     play_after: Option<usize>,
 ) -> PlaylistSync {
-    // Chemins cibles pour les vérifications miroir ;
-    // les en-têtes ne servent qu'à la reconstruction.
-    let target: Vec<String> = target_entries.iter()
-        .map(|(path, _)| path.clone()).collect();
+    // Chemins cibles pour les vérifications miroir.
+    let target: Vec<String> = target_entries.to_vec();
     let target = target.as_slice();
     {
         let player_ref = player.borrow();
@@ -7918,7 +7463,6 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
     app.set_osc_bottom_frac(osc_bottom);
     app.set_hide_cursor(hide_cursor);
     app.set_lang_en(lang_en);
-    app.set_home_line(pandia_neuf::about::home_line(lang_en).into());
     app.set_sidebar_w(sidebar_w);
     app.set_sidebar_playlist_w(sidebar_playlist_w);
     // Positions par famille (Layout IINA) : publier les
@@ -8499,17 +8043,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         RefCell<Vec<pandia_neuf::history::HistoryRow>>,
     > = Rc::new(RefCell::new(Vec::new()));
     // Carte lignes affichées → entrées réelles de la
-    // sidebar playlist (en-têtes de groupes IPTV
-    // repliables, panels::playlist_display_rows) : clic,
-    // sélection, glisser, survol et menu de ligne la
-    // relisent, aucun indice affiché ne vise un voisin.
-    let playlist_row_map: Rc<
-        RefCell<Vec<pandia_neuf::panels::PlaylistDisplayRow>>,
-    > = Rc::new(RefCell::new(Vec::new()));
-    // Recherche playlist (grandes listes IPTV) :
-    // requête seule, filtrage pur côté panels.rs,
-    // groupes dépliés pendant la recherche, état
-    // replié persisté jamais touché.
+    // Carte ligne affichée -> entrée réelle de la
+    // sidebar playlist (liste plate, recherche et
+    // filtre favoris, panels::playlist_display_rows) :
+    // clic, sélection, glisser, survol et menu de ligne
+    // la relisent, aucun indice affiché ne vise un
+    // voisin.
+    let playlist_row_map: Rc<RefCell<Vec<usize>>> =
+        Rc::new(RefCell::new(Vec::new()));
+    // Recherche playlist : requête seule, filtrage pur
+    // côté panels.rs.
     let playlist_query: Rc<RefCell<String>> =
         Rc::new(RefCell::new(String::new()));
     // Filtre favoris seulement : état de session, les
@@ -8637,7 +8180,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Filtres enregistrés relus au lancement (saved-filters.txt,
     // lignes corrompues/dangereuses rejetées à la relecture).
     // Les rejets ne sont pas silencieux : la notice de
-    // relecture est affichée une fois au lancement (accueil
+    // relecture est affichée une fois au lancement (état vide
     // ou OSD si un média démarre), sans bloquer le démarrage.
     let saved_filters_load =
         SavedFilters::load_from_report(&SavedFilters::file());
@@ -9136,17 +8679,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             slint::CloseRequestResponse::HideWindow
         });
     }
-    // Version réelle (Cargo.toml) pour l'accueil et la
-    // fenêtre À propos : source unique, aucun numéro
-    // recopié dans l'interface.
-    app.set_app_version(pandia_neuf::about::version().into());
-    // Accueil IINA : petite fenêtre 560x440, pas un plein écran.
+    // État vide sans média : petite fenêtre 560x440,
+    // pas un plein écran.
     app.window().set_size(slint::LogicalSize::new(
-        pandia_neuf::layout::WELCOME_W,
-        pandia_neuf::layout::WELCOME_H,
+        pandia_neuf::layout::EMPTY_W,
+        pandia_neuf::layout::EMPTY_H,
     ));
-    refresh_recents(&app, &history);
-    startup_log("recents publies");
+    startup_log("etat vide publie");
     let state = Rc::new(RefCell::new(PlayerState::new()));
     let metrics = Rc::new(RefCell::new(Metrics::new()));
     let osc_deadline = Rc::new(RefCell::new(Instant::now()));
@@ -9268,7 +8807,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     apply_preferences(&app,&prefs,&player,&osc_delay_ms,&shortcuts);
     startup_log("preferences appliquees");
     app.set_notice(engine_loading_notice(app.get_lang_en()).into());
-    // Démarrage différé du moteur : la fenêtre d'accueil
+    // Démarrage différé du moteur : la fenêtre sans média
     // doit apparaître dès le double-clic, avant le
     // chargement de libmpv (DLL de 123 Mo sur HDD +
     // initialisation audio : plusieurs secondes à froid,
@@ -9284,7 +8823,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // (BeforeRendering, voir le notificateur plus bas) :
     // jamais en concurrence avec la création du contexte
     // graphique ni avant le premier affichage de
-    // l'accueil (fenêtre blanche figée du 20 déc. 2026).
+    // l'état vide (fenêtre blanche figée du 20 déc. 2026).
     // Aucune minuterie nouvelle pour sa réception (une
     // minuterie libérée/arrêtée dans son rappel faisait
     // paniquer Slint, being_activated, prouvé chez
@@ -9446,7 +8985,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak();
         let ui = seek_thumb_ui.clone();
         let prefs = prefs.clone();
-        let history = history.clone();
         let timer = Rc::new(slint::Timer::default());
         timer.start(
             slint::TimerMode::Repeated,
@@ -9454,7 +8992,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             move || {
                 if let Some(app) = weak.upgrade() {
                     poll_seek_thumbnails(&app, &ui, &prefs);
-                    poll_home_thumbnails(&app, &history, &prefs);
                 }
             },
         );
@@ -9596,7 +9133,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if h.recents.len()!=before { Some(h.clone()) } else { None }
             };
             if let Some(snapshot)=snapshot { let _=snapshot.save_to(&history_path); }
-            refresh_recents(&app,&history);
         }
         // Vérification mise à jour au démarrage façon
         // Sparkle : canal réseau signé s'il est configuré
@@ -10174,7 +9710,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // absents grisés façon IINA :
                                 // jamais `playlist-next` libmpv
                                 // sur un fichier disparu (erreur
-                                // = retour accueil). Rebouclage
+                                // = retour à l'état vide). Rebouclage
                                 // seulement en boucle liste.
                                 let (target, skipped) = {
                                     let mut pl =
@@ -10190,12 +9726,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     // ici le rechargeait ou le
                                     // ramenait à zéro juste après son
                                     // démarrage. On n'intervient que
-                                    // pour sauter un absent ou pour
-                                    // des en-têtes à compléter.
-                                    if skipped > 0
-                                        || playlist_timer.borrow()
-                                            .headers_not_in_mpv(index)
-                                    {
+                                    // pour sauter un absent.
+                                    if skipped > 0 {
                                         playlist_next = Some(index);
                                     }
                                     if skipped > 0 {
@@ -10272,7 +9804,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         has_media_ui = Some(false);
                         audio_only_ui = Some(false);
                         notice = Some(e);
-                        // Erreur : retour accueil propre,
+                        // Erreur : retour à l'état vide propre,
                         // musique/mini oubliés, premier plan
                         // rendu au réglage utilisateur.
                         music_transitions.push(music_timer.borrow_mut().on_close());
@@ -10444,8 +9976,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                          path.as_deref().is_some_and(
                                              pandia_neuf::launch::is_browser_url))
                                     }
-                                    pandia_neuf::context_menu::RowKind::History
-                                    | pandia_neuf::context_menu::RowKind::Home => {
+                                    pandia_neuf::context_menu::RowKind::History => {
                                         let entry = history.recents
                                             .get(target.index);
                                         let enabled = entry
@@ -10688,22 +10219,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // sur l'élément déjà courant en fin.
                 let restart = playlist_timer.borrow()
                     .current_index() == Some(index);
-                // En-têtes pas encore dans l'entrée libmpv
-                // (réimport) : reconstruction, sinon
-                // l'enchaînement partirait sans eux.
-                let stale = !restart
-                    && playlist_timer.borrow().headers_not_in_mpv(index);
-                if stale {
-                    let entries =
-                        playlist_entries(&playlist_timer.borrow());
-                    if rebuild_mpv_playlist(
-                        &player_timer, &entries, Some(index), false)
-                        .is_ok()
-                    {
-                        playlist_timer.borrow_mut()
-                            .mark_all_headers_in_mpv();
-                    }
-                } else if let Some(m) = player_timer.borrow().as_ref() {
+                if let Some(m) = player_timer.borrow().as_ref() {
                     if restart {
                         m.command(&["seek", "0", "absolute"]);
                     } else {
@@ -10829,7 +10345,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let music_active = music_timer.borrow().is_active();
             let music_mini = music_timer.borrow().is_mini();
             // Miroir présentation dans l'état composé :
-            // musique = carré actif, sinon vidéo/accueil.
+            // musique = carré actif, sinon vidéo/état vide.
             {
                 let mut s = state.borrow_mut();
                 s.mode = if !s.has_media {
@@ -10963,14 +10479,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             // Éditeur de rognage ouvert mais vidéo disparue
-            // (erreur, retour accueil) ou passée en audio
+            // (erreur, retour sans média) ou passée en audio
             // seul/musique (épisode suivant, dépôt) : annuler
             // proprement et restaurer l'état d'ouverture au
-            // lieu de laisser la modale flotter sur l'accueil
+            // lieu de laisser la modale flotter sur l'état vide
             // ou d'écrire un rognage pour un autre média.
             // Grâce de 5 cycles (500 ms) : un changement de
             // fichier vidéo ne doit pas fermer l'éditeur si
-            // l'état vacille un instant ; erreur/accueil/audio
+            // l'état vacille un instant ; erreur/sans média/audio
             // durable annulent ensuite proprement.
             if app.get_crop_open() && (!has_media || music) {
                 crop_absent_ticks += 1;
@@ -11038,7 +10554,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // position et un chapitre courant vivants
             // (publication seulement si les lignes changent,
             // défilement préservé). Média disparu durablement
-            // (fin de playlist, retour accueil, erreur) :
+            // (fin de playlist, retour sans média, erreur) :
             // la fenêtre reste ouverte sur l'état vide
             // honnête après la même grâce de 5 cycles que les
             // éditeurs, puis repart au média suivant.
@@ -11161,7 +10677,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // lecture. Un vrai titre différent du nom de
             // fichier n'est jamais tronqué.
             let display_title =
-                pandia_neuf::menus::home_media_label(
+                pandia_neuf::menus::clean_media_label(
                     &current_timer.borrow(), Some(&title))
                 .unwrap_or_else(|| title.clone());
             app.set_media_title(display_title.into());
@@ -11321,7 +10837,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Moteur absent (DLL introuvable partout) : la
             // notice fatale est persistante et revient après
             // toute autre notice, dans la langue courante.
-            // Sans elle, l'accueil propre puis le film noir
+            // Sans elle, l'état vide propre puis le film noir
             // ne disent pas la cause (vidéos du 20 déc. 2026).
             let engine_missing = !ENGINE_LOADING.load(Ordering::Acquire)
                 && player_timer
@@ -11710,29 +11226,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 let _ = snapshot.save_to(&history_path);
             }
-            let (idx, is_new, total, model_headers, stale, entries) = {
+            let (idx, is_new, total) = {
                 let mut pl = playlist_open.borrow_mut();
-                let mut entry = PlaylistItem::new(
+                let entry = PlaylistItem::new(
                     path.clone(), title.clone(), item.duration_secs);
-                entry.group = item.group.clone();
-                entry.source = item.source.clone();
-                entry.logo = item.logo.clone();
-                entry.headers = item.headers.clone();
                 let (i, added) = pl.add_or_enrich(entry);
                 pl.set_current(i);
-                // En-têtes effectifs du modèle : ceux de la
-                // liste, ou ceux déjà connus si l'ouverture
-                // vient de la sidebar/historique sans eux.
-                let headers = pl.items().get(i)
-                    .map(|it| it.headers.clone())
-                    .unwrap_or_default();
-                let stale = pl.headers_not_in_mpv(i);
-                let entries = if stale {
-                    playlist_entries(&pl)
-                } else {
-                    Vec::new()
-                };
-                (i, added, pl.len(), headers, stale, entries)
+                (i, added, pl.len())
             };
             // Présentation selon le fichier : MP3 = carré
             // musique automatique, film après MP3 automatique
@@ -11747,36 +11247,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 music_open.borrow_mut().on_media(audio, had_media, &ctx)
             });
             let mut rc = 0;
-            if stale && total > 1 && !is_new {
-                // Entrée libmpv posée sans les en-têtes
-                // complétés depuis : reconstruction complète
-                // (options par fichier pour chaque élément),
-                // sinon cette chaîne partirait sans eux.
-                rc = match rebuild_mpv_playlist(
-                    &player, &entries, Some(idx), false)
-                {
-                    Ok(()) => {
-                        playlist_open.borrow_mut()
-                            .mark_all_headers_in_mpv();
-                        0
-                    }
-                    Err(_) => -1,
-                };
-            } else if let Some(m) = player.borrow().as_ref() {
+            if let Some(m) = player.borrow().as_ref() {
                 // Playlist mpv synchronisée : append si nouveau,
                 // puis playlist-play-index (chaînage natif mpv).
-                // En-têtes en options par fichier du loadfile.
                 let mpv_len = m.get_i64("playlist-count").unwrap_or(0);
                 if total==1 || mpv_len==0 {
                     rc = loadfile_command(
-                        m, &path.to_string_lossy(), "replace",
-                        &model_headers);
-                    if rc >= 0 {
-                        playlist_open.borrow_mut()
-                            .mark_headers_in_mpv(idx);
-                    }
+                        m, &path.to_string_lossy(), "replace");
                 } else {
-                    if is_new { rc = loadfile_command(m, &path.to_string_lossy(), "append", &model_headers); }
+                    if is_new { rc = loadfile_command(m, &path.to_string_lossy(), "append"); }
                     if rc>=0 { rc = m.command(&["playlist-play-index", &format!("{idx}")]); }
                 }
                 m.set_flag("pause", false);
@@ -11784,7 +11263,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(app) = weak.upgrade() {
                 // Transition appliquée même si libmpv refuse :
                 // le contrôleur a déjà décidé, l'événement
-                // d'erreur refermera proprement en accueil —
+                // d'erreur refermera proprement sans média —
                 // jamais un état musique actif sur une fenêtre
                 // restée grande.
                 let transitioned = music_transition.is_some_and(|t| {
@@ -11804,7 +11283,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     app.set_has_media(true);
                     // Fenêtre de lecture façon IINA : agrandie
-                    // seulement depuis l'accueil petit, jamais
+                    // seulement depuis l'état vide petit, jamais
                     // rétrécie (maximisé/plein écran/grande
                     // fenêtre conservés, helper partagé URL).
                     grow_window_for_open(
@@ -11813,7 +11292,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         music_open.borrow().is_active(),
                         music_open.borrow().is_mini());
                 }
-                refresh_recents(&app, &history);
                 app.set_osc_visible(true);
                 app.window().request_redraw();
             }
@@ -11854,62 +11332,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut entry = PlaylistItem::new(
                         path, item.display_title(), item.duration_secs);
                     entry.missing = item.missing;
-                    entry.group = item.group.clone();
-                    entry.source = item.source.clone();
-                entry.logo = item.logo.clone();
-                    entry.headers = item.headers.clone();
-                    let (index, _) =
-                        playlist_q.borrow_mut().add_or_enrich(entry);
-                    // En-têtes complétés sur une entrée libmpv
-                    // déjà posée sans eux, et pas l'élément en
-                    // cours : réinsertion à la même place avec
-                    // options par fichier, lecture en cours
-                    // intacte, enchaînement suivant correct.
-                    // Élément en cours ou miroir incertain :
-                    // drapeau gardé, la prochaine lecture de
-                    // cet élément reconstruira (voir open_item).
-                    let (stale, is_current, model_paths, headers) = {
-                        let pl = playlist_q.borrow();
-                        (
-                            pl.headers_not_in_mpv(index),
-                            pl.current_index() == Some(index),
-                            playlist_paths(&pl),
-                            pl.items().get(index)
-                                .map(|it| it.headers.clone())
-                                .unwrap_or_default(),
-                        )
-                    };
-                    if stale && !is_current {
-                        let reinserted = match player.borrow().as_ref() {
-                            // Miroir exact vérifié avant de
-                            // toucher un indice : sinon drapeau
-                            // gardé, reconstruction à la lecture.
-                            Some(m)
-                                if mpv_playlist_state(m)
-                                    .is_some_and(|(paths, _)| {
-                                        pandia_neuf::playlist_ops::
-                                            same_order(&paths, &model_paths)
-                                    }) =>
-                            {
-                                m.command(&[
-                                    "playlist-remove",
-                                    &index.to_string()]) >= 0
-                                && {
-                                    let args = pandia_neuf::launch::
-                                        mpv_loadfile_insert_at_args(
-                                            &item.path, index, &headers);
-                                    let refs: Vec<&str> = args.iter()
-                                        .map(String::as_str).collect();
-                                    m.command(&refs) >= 0
-                                }
-                            }
-                            _ => false,
-                        };
-                        if reinserted {
-                            playlist_q.borrow_mut()
-                                .mark_headers_in_mpv(index);
-                        }
-                    }
+                    playlist_q.borrow_mut().add_or_enrich(entry);
                     continue;
                 }
                 // Sans lecteur, rien n'est mis en file ni compté.
@@ -11919,7 +11342,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // par mpv. Append ne vole pas la lecture.
                 let rc = match player.borrow().as_ref() {
                     Some(m) => loadfile_command(
-                        m, &item.path, "append", &item.headers),
+                        m, &item.path, "append"),
                     None => continue,
                 };
                 if rc < 0 {
@@ -11931,10 +11354,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     item.duration_secs,
                 );
                 entry.missing = item.missing;
-                entry.group = item.group.clone();
-                entry.source = item.source.clone();
-                entry.logo = item.logo.clone();
-                entry.headers = item.headers.clone();
                 if playlist_q.borrow_mut().add(entry) {
                     queued += 1;
                     if item.missing {
@@ -12131,49 +11550,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let ctx = window_context(&app);
                 music_url.borrow_mut().on_media(audio, had_media, &ctx)
             });
-            let (idx,is_new,total,model_headers,stale,entries)={
+            let (idx,is_new,total)={
                 let mut pl=playlist_url.borrow_mut();
-                let mut entry=PlaylistItem::new(
+                let entry=PlaylistItem::new(
                     std::path::PathBuf::from(url.clone()), title,
                     item.duration_secs);
-                entry.group=item.group.clone(); entry.logo=item.logo.clone();
-                entry.headers=item.headers.clone();
                 let (i,added)=pl.add_or_enrich(entry);
                 pl.set_current(i);
-                let headers=pl.items().get(i)
-                    .map(|it| it.headers.clone())
-                    .unwrap_or_default();
-                let stale=pl.headers_not_in_mpv(i);
-                let entries=if stale {
-                    playlist_entries(&pl)
-                } else { Vec::new() };
-                (i,added,pl.len(),headers,stale,entries)};
+                (i,added,pl.len())};
             let mut rc = 0;
-            if stale && total>1 && !is_new {
-                // Comme open_item : entrée libmpv sans les
-                // en-têtes complétés, reconstruction.
-                rc=match rebuild_mpv_playlist(
-                    &player,&entries,Some(idx),false)
-                {
-                    Ok(())=>{
-                        playlist_url.borrow_mut()
-                            .mark_all_headers_in_mpv();
-                        0
-                    }
-                    Err(_)=>-1,
-                };
-            } else if let Some(m) = player.borrow().as_ref() {
+            if let Some(m) = player.borrow().as_ref() {
                 if total==1 {
-                    rc=loadfile_command(m,&url,"replace",&model_headers);
-                    if rc>=0 {
-                        playlist_url.borrow_mut()
-                            .mark_headers_in_mpv(idx);
-                    }
+                    rc=loadfile_command(m,&url,"replace");
                 }
                 else {
                     // Déjà en liste : aucun append mpv en
                     // double, on saute à son index.
-                    if is_new { rc=loadfile_command(m,&url,"append",&model_headers); }
+                    if is_new { rc=loadfile_command(m,&url,"append"); }
                     if rc>=0 { rc=m.command(&["playlist-play-index",&format!("{idx}")]); }
                 }
                 m.set_flag("pause", false);
@@ -12350,68 +11743,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     );
                 open_launch_items(
                     pandia_neuf::launch::launch_items(expanded));
-            }
-        });
-    }
-    {
-        let open_path = open_path.clone();
-        let history = history.clone();
-        app.on_open_recent(move |i| {
-            // Extraire le chemin AVANT open_path : un emprunt
-            // temporaire dans le if-let resterait vivant pendant
-            // l'appel, et open_path emprunte l'historique en
-            // écriture (panic RefCell chez Redouane, 17 déc.).
-            let path = usize::try_from(i).ok().and_then(|i| recent_path(&history.borrow(), Some(i)));
-            if let Some(path) = path {
-                open_path(std::path::PathBuf::from(path));
-            }
-        });
-    }
-    {
-        // ✕ au survol d'un récent de l'accueil : même
-        // retrait vérifié que l'Historique, accueil
-        // seulement (un callback périmé pendant un film
-        // ne retire rien).
-        let weak = app.as_weak();
-        let history = history.clone();
-        let history_path = history_path.clone();
-        app.on_remove_recent(move |i| {
-            let Some(app) = weak.upgrade() else { return };
-            if app.get_has_media() || any_panel_open(&app) {
-                return;
-            }
-            if let Ok(index) = usize::try_from(i) {
-                remove_history_entry_at(&app, &history, &history_path, index);
-            }
-        });
-    }
-    {
-        // Bouton dossier au survol d'un récent de
-        // l'accueil : même Explorateur/refus que le menu
-        // de ligne, accueil seulement.
-        let weak = app.as_weak();
-        let history = history.clone();
-        app.on_show_recent(move |i| {
-            let Some(app) = weak.upgrade() else { return };
-            if app.get_has_media() || any_panel_open(&app) {
-                return;
-            }
-            let path = usize::try_from(i).ok().and_then(|i| {
-                history.borrow().recents.get(i)
-                    .map(|entry| entry.path.clone())
-            });
-            if let Some(path) = path {
-                show_path_in_explorer(&app, &path);
-            }
-        });
-    }
-    {
-        let open_path = open_path.clone();
-        let history = history.clone();
-        app.on_resume_last(move || {
-            let path = recent_path(&history.borrow(), None);
-            if let Some(path) = path {
-                open_path(std::path::PathBuf::from(path));
             }
         });
     }
@@ -13289,18 +12620,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         recheck_missing_flags(
                             &mut playlist.borrow_mut());
                         let pl = playlist.borrow();
-                        // Groupes IPTV repliables : lignes
-                        // affichées (en-têtes + entrées
-                        // visibles) et carte de remappage
-                        // publiée pour tous les callbacks.
-                        // Sans groupe annoncé, entrées
-                        // seules comme avant.
+                        // Liste plate (aucun groupe IPTV,
+                        // absent de Nami) : lignes
+                        // affichées et carte de remappage
+                        // publiée pour tous les callbacks,
+                        // recherche par titre et filtre
+                        // favoris compris.
                         let display_rows =
-                            pandia_neuf::panels::playlist_display_rows_filtered_favorites(
+                            pandia_neuf::panels::playlist_display_rows(
                                 pl.items(),
-                                &prefs.borrow()
-                                    .playlist_collapsed_groups,
-                                pl.current_index(),
                                 &playlist_query.borrow(),
                                 playlist_favorites_only.get(),
                                 &prefs.borrow()
@@ -13308,87 +12636,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             );
                         *playlist_row_map.borrow_mut() =
                             display_rows.clone();
-                        let grouped =
-                            pandia_neuf::panels::playlist_is_grouped(
-                                &display_rows);
-                        let en = app.get_lang_en();
                         // Rang parmi les sélectionnées
                         // visibles : la géométrie du glisser
                         // compte des lignes affichées, les
-                        // sélectionnées cachées dans un
-                        // groupe replié n'y prennent pas de
-                        // place.
+                        // sélectionnées filtrées n'y
+                        // prennent pas de place.
                         let mut visible_ranks =
                             vec![-1i32; display_rows.len()];
                         let mut visible_rank = 0i32;
-                        for (display, drow) in
+                        for (display, index) in
                             display_rows.iter().enumerate()
                         {
-                            if let pandia_neuf::panels::PlaylistDisplayRow::Entry { index } = drow {
-                                if pl.is_selected(*index) {
-                                    visible_ranks[display] =
-                                        visible_rank;
-                                    visible_rank += 1;
-                                }
+                            if pl.is_selected(*index) {
+                                visible_ranks[display] =
+                                    visible_rank;
+                                visible_rank += 1;
                             }
                         }
                         ("Playlist et chapitres", vec!["Playlist".into(), "Chapitres".into()],
-                         display_rows.iter().enumerate().map(|(display, drow)| {
-                         // Dernier rang visible de sa carte :
-                         // ligne suivante = en-tête ou fin.
-                         let group_last = grouped
-                             && matches!(
-                                 display_rows.get(display + 1),
-                                 None
-                                 | Some(pandia_neuf::panels::PlaylistDisplayRow::Header { .. }));
-                         match drow {
-                         pandia_neuf::panels::PlaylistDisplayRow::Header {
-                             label, count, expanded,
-                             contains_current, ..
-                         } => {
-                             let label = label.clone()
-                                 .unwrap_or_else(|| {
-                                     if en { "Ungrouped".into() }
-                                     else { "Sans groupe".into() }
-                                 });
-                             let mut row = panel_row(
-                                 label.clone(),
-                                 format!(
-                                     "{label}, {count} {}",
-                                     if en {
-                                         if *count > 1 { "items" }
-                                         else { "item" }
-                                     } else if *count > 1 {
-                                         "éléments"
-                                     } else {
-                                         "élément"
-                                     }),
-                                 if *contains_current {
-                                     if en {
-                                         "Group of the current item, always expanded to keep it visible"
-                                     } else {
-                                         "Groupe de l’élément en cours, toujours déplié pour le garder visible"
-                                     }
-                                 } else if en {
-                                     if *expanded {
-                                         "Expanded group, activate to collapse"
-                                     } else {
-                                         "Collapsed group, activate to expand"
-                                     }
-                                 } else if *expanded {
-                                     "Groupe déplié, activer pour replier"
-                                 } else {
-                                     "Groupe replié, activer pour déplier"
-                                 }.into(),
-                                 count.to_string(),
-                                 1, false, false, true, true);
-                             row.expanded = *expanded;
-                             row.grouped = true;
-                             row.group_first = true;
-                             row.group_last = group_last;
-                             row
-                         }
-                         pandia_neuf::panels::PlaylistDisplayRow::Entry { index: i } => {
+                         display_rows.iter().enumerate().map(|(display, i)| {
                              let i = *i;
                              let it = &pl.items()[i];
                              let current = pl.current_index() == Some(i);
@@ -13401,12 +12667,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                  .filter(|d| *d > 0.0)
                                  .map(pandia_neuf::fmt_time);
                              let mut row = panel_action(
-                                 // Groupe porté par l'en-tête
-                                 // de carte, jamais répété en
-                                 // ligne ; durée portée par
-                                 // `value`, affichée à droite
-                                 // dans l'interface : un titre
-                                 // long ne la tronque jamais.
+                                 // Durée portée par `value`,
+                                 // affichée à droite dans
+                                 // l'interface : un titre long
+                                 // ne la tronque jamais.
                                  format!("{}. {}", i+1, it.title),
                                  it.title.clone(),
                                  // Absent : Narrator entend
@@ -13439,17 +12703,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      None if current => "En cours".into(),
                                      None => String::new(),
                                  });
-                             // Pastille monogramme pour
-                            // toute chaîne flux, logo
-                            // annoncé ou non : repère
-                            // cohérent, aucune image
-                            // distante téléchargée.
-                            row.logo_initials =
-                                pandia_neuf::launch::channel_monogram(
-                                    &it.title,
-                                    pandia_neuf::launch::is_stream_url(
-                                        &it.path.to_string_lossy()))
-                                    .into();
                             row.favorite =
                                 pandia_neuf::panels::playlist_is_favorite(
                                     &prefs.borrow()
@@ -13457,8 +12710,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     it);
                             row.missing = it.missing;
                              row.selected = selected;
-                             row.grouped = grouped;
-                             row.group_last = group_last;
                              row.can_move_up = i > 0;
                              row.can_move_down =
                                  i + 1 < pl.len();
@@ -13472,34 +12723,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              // la description ci-dessus,
                              // sélection dite ici, toujours
                              // (sélectionné ou non).
-                             if it.logo.is_some() {
-                                row.description = format!(
-                                    "{}logo de chaîne annoncé, ",
-                                    if row.description.is_empty() {
-                                        String::new()
-                                    } else {
-                                        format!("{}, ", row.description)
-                                    }).into();
-                            }
-                            if let Some(group) = &it.group {
-                                 row.description = format!(
-                                     "{}groupe {group}{}",
-                                     if row.description.is_empty() {
-                                         String::new()
-                                     } else {
-                                         format!("{}, ", row.description)
-                                     },
-                                     ", ").into();
-                             }
-                             if let Some(source) = &it.source {
-                                 row.description = format!(
-                                     "{}source {source}, ",
-                                     if row.description.is_empty() {
-                                         String::new()
-                                     } else {
-                                         format!("{}, ", row.description)
-                                     }).into();
-                             }
                              row.description = format!(
                                  "{}{}",
                                  if row.description.is_empty() {
@@ -13513,8 +12736,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                      "non sélectionné"
                                  }).into();
                              row
-                         }
-                         }
                          }).collect())
                     }
                 }
@@ -14086,12 +13307,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // des lignes affichées sur total réel,
                 // aucun second filtrage. Sans requête,
                 // aucun compteur.
-                let search_results = playlist_row_map.borrow()
-                    .iter()
-                    .filter(|row| matches!(
-                        row,
-                        pandia_neuf::panels::PlaylistDisplayRow::Entry { .. }))
-                    .count();
+                let search_results =
+                    playlist_row_map.borrow().len();
                 app.set_playlist_search_results(
                     pandia_neuf::panels::playlist_search_results_label(
                         search_results,
@@ -14125,9 +13342,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         fav_present,
                         playlist_favorites_only.get(),
                         app.get_lang_en()).into());
-                app.set_playlist_grouped(
-                    pandia_neuf::panels::playlist_is_grouped(
-                        &playlist_row_map.borrow()));
                 app.set_playlist_shuffled(pl.is_shuffled());
                 app.set_playlist_loop_mode(match pl.loop_mode() {
                     pandia_neuf::panels::LoopMode::Off => 0,
@@ -14150,13 +13364,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_selection_count(
                     pl.selected_count() as i32);
                 // Sélection visible seule pour la
-                // géométrie du glisser (repliés exclus).
+                // géométrie du glisser (filtrées exclues).
                 app.set_playlist_visible_selection_count(
                     playlist_row_map.borrow().iter()
-                        .filter(|row| matches!(
-                            row,
-                            pandia_neuf::panels::PlaylistDisplayRow::Entry { index }
-                            if pl.is_selected(*index)))
+                        .filter(|index| pl.is_selected(**index))
                         .count() as i32);
                 app.set_playlist_sort_mode(match pl.sort_mode() {
                     None => 0,
@@ -14164,8 +13375,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Some(pandia_neuf::panels::SortMode::ByPath) => 2,
                 });
                 // Courant en coordonnée affichée :
-                // en-têtes et replis décalent les lignes,
-                // le glyphe en cours vise la vraie ligne.
+                // recherche et filtre décalent les
+                // lignes, le glyphe en cours vise la
+                // vraie ligne.
                 app.set_panel_current_index(
                     pl.current_index()
                         .and_then(|i| {
@@ -14184,7 +13396,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_playlist_favorites_only(false);
                 app.set_playlist_favorites_count(0);
                 app.set_playlist_favorites_accessible("".into());
-                app.set_playlist_grouped(false);
                 app.set_playlist_shuffled(false);
                 app.set_playlist_loop_mode(0);
                 app.set_playlist_total("".into());
@@ -15682,11 +14893,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let paused = state.borrow().paused;
             let mut after_model = before_model.clone();
             let mut notice: Option<String> = None;
-            let mut go_home = false;
+            let mut go_empty = false;
             // Plus rien de lisible après retrait du
-            // courant : accueil, mais sidebar conservée
+            // courant : état vide, mais sidebar conservée
             // ouverte sur les entrées grisées restantes.
-            let mut go_home_keep_panel = false;
+            let mut go_empty_keep_panel = false;
             let sync = match action {
                 PlaylistAction::MoveUp(i) => {
                     if i == 0 || i >= after_model.len() {
@@ -15929,12 +15140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     after_model.remove(i);
                     if after_model.is_empty() {
                         after_model.clear_current();
-                        go_home = has_media;
+                        go_empty = has_media;
                     }
                     // Retrait du courant en lecture : prochain
                     // lisible en sautant les absents grisés
                     // (existence revérifiée), sinon précédent
-                    // lisible, sinon accueil sidebar ouverte.
+                    // lisible, sinon état vide sidebar ouverte.
                     // Jamais libmpv envoyé sur un absent.
                     let mut play_after = None;
                     if has_media && current == Some(i)
@@ -15965,7 +15176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             None => {
                                 after_model.clear_current();
-                                go_home_keep_panel = true;
+                                go_empty_keep_panel = true;
                             }
                         }
                     } else if !has_media
@@ -15976,7 +15187,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // désigner une entrée grisée.
                         after_model.clear_current();
                     }
-                    notice = Some(if go_home_keep_panel {
+                    notice = Some(if go_empty_keep_panel {
                         if app.get_lang_en() {
                             format!(
                                 "Removed from the list: {} (file kept) · no playable item left, greyed entries kept",
@@ -16025,7 +15236,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     debug_assert_eq!(removed.len(), remove_indices.len());
                     if after_model.is_empty() {
                         after_model.clear_current();
-                        go_home = has_media;
+                        go_empty = has_media;
                     }
                     let mut play_after = None;
                     if has_media && current_removed
@@ -16034,7 +15245,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // Prochain lisible depuis le point
                         // d'insertion, absents grisés sautés
                         // (existence revérifiée), sinon
-                        // précédent lisible, sinon accueil
+                        // précédent lisible, sinon état vide
                         // sidebar ouverte. Jamais libmpv
                         // envoyé sur un absent ni un retiré.
                         for index in pandia_neuf::playlist_ops::removal_play_order(
@@ -16059,7 +15270,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             }
                             None => {
                                 after_model.clear_current();
-                                go_home_keep_panel = true;
+                                go_empty_keep_panel = true;
                             }
                         }
                     } else if !has_media
@@ -16069,7 +15280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         after_model.clear_current();
                     }
                     let n = removed.len();
-                    notice = Some(if go_home_keep_panel {
+                    notice = Some(if go_empty_keep_panel {
                         if app.get_lang_en() {
                             format!(
                                 "{n} item(s) removed from the list (files kept) · no playable item left, greyed entries kept")
@@ -16242,7 +15453,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 before_model.selected_indices()
                                     .contains(&cur)
                             })))
-                        && !go_home && !go_home_keep_panel;
+                        && !go_empty && !go_empty_keep_panel;
                     *playlist.borrow_mut() = after_model;
                     if film_changed {
                         let mut st = state.borrow_mut();
@@ -16252,12 +15463,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             st.title = title;
                         }
                     }
-                    if go_home || go_home_keep_panel {
+                    if go_empty || go_empty_keep_panel {
                         state.borrow_mut().close_media();
                         current_path.borrow_mut().clear();
                         app.set_has_media(false);
                         app.set_audio_only(false);
-                                if go_home {
+                                if go_empty {
                             close_all_panels(&app);
                         }
                         let transition = music_playlist.borrow_mut().on_close();
@@ -16284,7 +15495,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         drop(pl);
                         // État lecteur resynchronisé sur le
                         // courant réel : chemin, titre, ou
-                        // retour accueil si libmpv n'a plus
+                        // retour sans média si libmpv n'a plus
                         // de courant pendant la lecture.
                         match item {
                             Some(item) if has_media => {
@@ -16331,7 +15542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let queue_add = queue_items.clone();
             let open_add = open_launch_items.clone();
             let refresh_add = refresh_panel.clone();
-            let prefs_groups = prefs.clone();
+            let prefs_favorites = prefs.clone();
             let favorites_only_state =
                 playlist_favorites_only.clone();
             app.on_playlist_action(move |action, index| {
@@ -16358,46 +15569,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             return;
                         }
                     }
-                }
-                // Tout déplier/replier les groupes IPTV :
-                // état persisté seul, ordre et lecture
-                // intacts, groupe du courant gardé visible.
-                // Pendant une recherche les groupes sont
-                // forcés dépliés : refus dit, aucun état
-                // invisible modifié.
-                if matches!(action.as_str(),
-                    "expand-all" | "collapse-all") && index == 0
-                {
-                    let Some(app) = weak_add.upgrade() else { return };
-                    if !app.get_playlist_open()
-                        || app.get_playlist_tab() != 0
-                    {
-                        return;
-                    }
-                    if !app.get_playlist_query().is_empty()
-                        || favorites_only_state.get()
-                    {
-                        app.set_notice(video_notice(
-                            "Efface la recherche et le filtre favoris pour déplier ou replier les groupes : pendant un filtre, ils restent dépliés pour montrer les résultats.",
-                            "Clear the search and the favorites filter to expand or collapse groups: while filtering they stay expanded to show results.",
-                            app.get_lang_en()).into());
-                        return;
-                    }
-                    let expand = action.as_str() == "expand-all";
-                    let changed = {
-                        let pl = playlist_add.borrow();
-                        pandia_neuf::panels::set_playlist_collapsed_all(
-                            &mut prefs_groups.borrow_mut()
-                                .playlist_collapsed_groups,
-                            pl.items(),
-                            pl.current_index(),
-                            expand)
-                    };
-                    if changed > 0 {
-                        save_prefs(&prefs_groups);
-                    }
-                    refresh_add();
-                    return;
                 }
                 // Favoris playlist : étoile par ligne
                 // (empreinte persistée, adresse jamais
@@ -16438,14 +15609,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let pl = playlist_add.borrow();
                         pl.items().get(real).map(|item| {
                             pandia_neuf::panels::toggle_playlist_favorite(
-                                &mut prefs_groups.borrow_mut()
+                                &mut prefs_favorites.borrow_mut()
                                     .playlist_favorites,
                                 item)
                         })
                     };
                     match result {
                         Some(Some(_)) => {
-                            save_prefs(&prefs_groups);
+                            save_prefs(&prefs_favorites);
                         }
                         Some(None) => {
                             app.set_notice(video_notice(
@@ -16724,7 +15895,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.get_lang_en()).into());
                         }
                     }
-                    refresh_recents(&app, &history);
                     refresh();
                 }
             }
@@ -17579,7 +16749,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_sidebar_selection =
             history_sidebar_selection.clone();
         let playlist_row_map_panel = playlist_row_map.clone();
-        let prefs_panel = prefs.clone();
         let state_panel = state.clone();
         let music_panel = music_mode.clone();
         let aspect_lock_panel = aspect_lock.clone();
@@ -17595,33 +16764,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let idx = i.max(0) as usize;
             match (panel, tab) {
                 (1, 0) => {
-                    // Ligne affichée → entrée réelle, ou
-                    // en-tête de groupe IPTV : bascule du
-                    // repli persisté, jamais une lecture.
-                    // Groupe du courant : refus dit, le
-                    // courant reste visible.
-                    let idx = match playlist_row_map_panel
-                        .borrow().get(idx).cloned()
-                    {
-                        Some(pandia_neuf::panels::PlaylistDisplayRow::Entry { index }) => index,
-                        Some(pandia_neuf::panels::PlaylistDisplayRow::Header { key, contains_current, .. }) => {
-                            let toggle = pandia_neuf::panels::toggle_playlist_collapsed(
-                                &mut prefs_panel.borrow_mut().playlist_collapsed_groups,
-                                &key, contains_current);
-                            if toggle == pandia_neuf::panels::PlaylistGroupToggle::RefusedCurrent {
-                                app.set_notice(if app.get_lang_en() {
-                                    "Group of the current item stays expanded".into()
-                                } else {
-                                    "Le groupe de l’élément en cours reste déplié".into()
-                                });
-                            } else {
-                                save_prefs(&prefs_panel);
-                            }
-                            refresh();
-                            return;
-                        }
-                        None => return,
-                    };
+                    // Ligne affichée → entrée réelle
+                    // (liste plate, recherche/filtre).
+                    let Some(idx) = playlist_row_map_panel
+                        .borrow().get(idx).copied()
+                    else { return };
                     // Entrée absente grisée façon IINA :
                     // existence revérifiée au clic (restauré
                     // = lecture normale), absent = notice
@@ -18265,7 +17412,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // de ligne façon IINA, ancré au point du clic. Garde
         // pure (should_open_row_context) : sidebar playlist
         // ou historique et aucune modale ouverte, aucun média
-        // exigé (historique depuis l'accueil), jamais une
+        // exigé (historique sans média), jamais une
         // pause ni la lecture immédiate. L'identité de la
         // ligne est capturée ici, revérifiée à l'action ;
         // l'ouverture réutilise le gestionnaire de familles
@@ -18314,8 +17461,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             } else {
                 // Playlist : ligne affichée → entrée
-                // réelle (en-têtes de groupes IPTV) ;
-                // en-tête = aucun menu de ligne.
+                // réelle (liste plate, recherche/filtre).
                 match pandia_neuf::panels::playlist_entry_at_display(
                     &playlist_row_map_context.borrow(), index)
                 {
@@ -18380,63 +17526,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     identity,
                     snapshot,
                     subtitles,
-                });
-            context_anchor.set(Some((x, y)));
-            app.invoke_menu_family(
-                pandia_neuf::context_menu::OPEN_ROW_CONTEXT_SENTINEL
-                    .into());
-        });
-    }
-    {
-        // Clic droit sur un récent de l'accueil : même
-        // menu complet que l'historique (cahier §3/§4),
-        // ancré au clic, ligne sélectionnée d'abord
-        // (convention Windows), identité capturée et
-        // revérifiée à l'action comme les sidebars.
-        let weak = app.as_weak();
-        let context_anchor = context_anchor.clone();
-        let row_target = row_target.clone();
-        let playlist = playlist.clone();
-        let history = history.clone();
-        app.on_recent_context_menu(move |index, x, y| {
-            let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_crop_open()
-                || app.get_delogo_open()
-                || app.get_delete_open()
-                || app.get_text_edit_open()
-                || app.get_url_open();
-            if !pandia_neuf::context_menu::should_open_home_context(
-                app.get_has_media(), modal_open)
-                || any_panel_open(&app)
-            {
-                return;
-            }
-            let Ok(index) = usize::try_from(index) else {
-                return;
-            };
-            let snapshot = row_snapshot(
-                pandia_neuf::context_menu::RowKind::Home,
-                &playlist.borrow(),
-                &history.borrow(),
-            );
-            let Some(identity) = snapshot.get(index).cloned()
-            else {
-                return;
-            };
-            HOME_SELECTION.with(|sel| {
-                if let Ok(mut sel) = sel.try_borrow_mut() {
-                    sel.select(&history.borrow().recents, index);
-                }
-            });
-            refresh_recents(&app, &history);
-            *row_target.borrow_mut() =
-                Some(pandia_neuf::context_menu::RowTarget {
-                    kind: pandia_neuf::context_menu::RowKind::Home,
-                    index,
-                    identity,
-                    snapshot,
-                    subtitles:
-                        pandia_neuf::context_menu::RowSubtitles::default(),
                 });
             context_anchor.set(Some((x, y)));
             app.invoke_menu_family(
@@ -18797,7 +17886,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 // Filtres enregistrés : listes du magasin,
                 // chaînes courantes seulement avec un média
-                // (à l'accueil, une chaîne de session traînante
+                // (sans média, une chaîne de session traînante
                 // ne coche rien et ne s'enregistre pas).
                 saved_video_filters: saved_filters_menu.borrow()
                     .list(FilterKind::Video).to_vec(),
@@ -18871,8 +17960,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                              path.as_deref().is_some_and(
                                  pandia_neuf::launch::is_browser_url))
                         }
-                        pandia_neuf::context_menu::RowKind::History
-                        | pandia_neuf::context_menu::RowKind::Home => {
+                        pandia_neuf::context_menu::RowKind::History => {
                             let history = history.borrow();
                             let entry = history.recents
                                 .get(target.index);
@@ -19236,30 +18324,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     Some(_) => {
                                         playlist.borrow_mut()
                                             .set_current(n - 1);
-                                        // En-têtes pas encore dans
-                                        // l'entrée libmpv : reconstruire
-                                        // avec options par fichier.
-                                        let rc = if playlist.borrow()
-                                            .headers_not_in_mpv(n - 1)
-                                        {
-                                            let entries = playlist_entries(
-                                                &playlist.borrow());
-                                            match rebuild_mpv_playlist(
-                                                &player, &entries,
-                                                Some(n - 1), false)
-                                            {
-                                                Ok(()) => {
-                                                    playlist.borrow_mut()
-                                                        .mark_all_headers_in_mpv();
-                                                    0
-                                                }
-                                                Err(_) => -1,
-                                            }
-                                        } else {
-                                            cmd(&[
-                                                "playlist-play-index",
-                                                &format!("{}", n - 1)])
-                                        };
+                                        let rc = cmd(&[
+                                            "playlist-play-index",
+                                            &format!("{}", n - 1)]);
                                         if rc < 0 {
                                             app.set_notice(video_notice("Lecture de cet élément impossible", "Cannot play this item", app.get_lang_en()).into());
                                         } else if let Some(m) =
@@ -19451,7 +18518,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         };
                         let searches_ok = searches_snapshot.save_to(
                             &pandia_neuf::history::RecentSearches::file());
-                        refresh_recents(&app, &history);
                         refresh();
                         if hist_ok.is_ok() && tracks_ok.is_ok()
                             && searches_ok.is_ok()
@@ -19491,9 +18557,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         // durée réelle libmpv complète celle
                         // annoncée à l'import si elle manquait.
                         let entries: Vec<(
-                            String, String, Option<f64>, Option<String>,
-                            Option<String>,
-                            pandia_neuf::launch::HttpHeaders,
+                            String, String, Option<f64>,
                         )> = {
                             let pl = playlist.borrow();
                             let current = pl.current_index();
@@ -19505,9 +18569,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         .then_some(live_duration)
                                 });
                                 (it.path.to_string_lossy().into_owned(),
-                                 it.title.clone(), duration,
-                                 it.group.clone(), it.logo.clone(),
-                                 it.headers.clone())
+                                 it.title.clone(), duration)
                             }).collect()
                         };
                         if let Some(dest) = rfd::FileDialog::new()
@@ -19516,9 +18578,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             .save_file()
                         {
                             let content = pandia_neuf::actions::playlist_m3u(
-                                entries.iter().map(|(path, title, duration, group, logo, headers)| {
-                                    (path.as_str(), title.as_str(), *duration,
-                                     group.as_deref(), logo.as_deref(), headers)
+                                entries.iter().map(|(path, title, duration)| {
+                                    (path.as_str(), title.as_str(), *duration)
                                 }));
                             // Atomique : un crash pendant la
                             // sauvegarde ne tronque pas la
@@ -19559,7 +18620,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "lecture.favori" => {
                         // Média en cours : même empreinte
                         // que l'étoile playlist, adresse
-                        // IPTV jamais écrite, plafond dit.
+                        // adresse jamais écrite, plafond dit.
                         let cur = current_path.borrow().clone();
                         if !app.get_has_media() || cur.trim().is_empty() {
                             app.set_notice(video_notice(
@@ -20820,7 +19881,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     store.clone()
                 };
                 let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
-                refresh_recents(&app, &history);
                 refresh();
                 let mut notice = if lang_en {
                     format!("“{}” moved to trash", candidate.file_name)
@@ -20991,7 +20051,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // Succès vérifié : le fichier est prouvé absent du
             // disque. Nettoyage complet puis élément suivant
             // lisible (absents grisés sautés, existence
-            // revérifiée) ou accueil propre.
+            // revérifiée) ou état vide propre.
             let mut plan = plan;
             if let Some(start) = plan.next_index {
                 let playable = (start..plan.remaining.len())
@@ -21033,7 +20093,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 store.clone()
             };
             let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
-            refresh_recents(&app, &history);
             *chapters.borrow_mut() = Chapters::new([]);
             app.set_chapter_fractions(
                 slint::ModelRc::new(slint::VecModel::from(Vec::<f32>::new())));
@@ -21143,17 +20202,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         app.get_lang_en()).into());
                 return true;
             };
-            // Accueil : un média démarré menu ouvert
-            // (raccourci) annule l'action, les récents ne
-            // sont plus la surface affichée.
-            if target.kind == RowKind::Home && app.get_has_media() {
-                app.set_notice(
-                    video_notice(
-                        "La liste a changé : rouvre le menu de la ligne",
-                        "The list has changed: reopen the row menu",
-                        app.get_lang_en()).into());
-                return true;
-            }
             let current = row_snapshot(
                 target.kind,
                 &playlist.borrow(),
@@ -21197,10 +20245,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 index
             };
             // Playlist : même conversion réel → affiché
-            // (en-têtes de groupes IPTV) pour panel-item
+            // (recherche/filtre favoris) pour panel-item
             // et playlist-action, qui attendent la ligne
-            // affichée. Entrée cachée dans un groupe
-            // replié menu ouvert : refus dit.
+            // affichée. Entrée filtrée menu ouvert :
+            // refus dit.
             let playlist_row = if target.kind == RowKind::Playlist {
                 match pandia_neuf::panels::playlist_display_row_of_entry(
                     &playlist_row_map_dispatch.borrow(), target.index)
@@ -21228,7 +20276,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 RowKind::Playlist => playlist.borrow().items()
                     .get(target.index)
                     .map(|item| item.path.to_string_lossy().into_owned()),
-                RowKind::History | RowKind::Home => {
+                RowKind::History => {
                     history.borrow().recents
                         .get(target.index)
                         .map(|entry| entry.path.clone())
@@ -21239,9 +20287,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // sur la ligne.
                 (RowKind::History, RowAction::Play) => {
                     app.invoke_panel_item(3, history_row)
-                }
-                (RowKind::Home, RowAction::Play) => {
-                    app.invoke_open_recent(index)
                 }
                 (_, RowAction::Play) => app.invoke_panel_item(1, playlist_row),
                 (RowKind::Playlist, RowAction::PlayNext) => {
@@ -21264,9 +20309,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
-                }
-                (RowKind::Home, RowAction::Remove) => {
-                    app.invoke_remove_recent(index)
                 }
                 (_, RowAction::OpenNewWindow) => {
                     let path = row_path.clone();
@@ -21604,7 +20646,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // l'adresse n'existent pas dans
                 // l'historique : son menu ne les propose
                 // pas, un id incohérent est refusé dit.
-                (RowKind::History | RowKind::Home, _) => {
+                (RowKind::History, _) => {
                     app.set_notice(video_notice(
                         "Action indisponible dans l’historique",
                         "Action unavailable in history",
@@ -22024,11 +21066,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let screenshot_generation_key =
             screenshot_generation.clone();
         let screenshot_tx_key = screenshot_tx.clone();
-        let history_home = history.clone();
+        let history_key = history.clone();
         let history_row_map_key = history_row_map.clone();
         let history_sidebar_selection_key =
             history_sidebar_selection.clone();
-        let open_path_home = open_path.clone();
         app.on_key_event(move |key, ctrl, shift, alt, meta, repeat| {
             let Some(app) = weak_key.upgrade() else { return false };
             if meta {
@@ -22131,7 +21172,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 // Maj+F10 / touche Menu (convention Windows) :
                 // menu contextuel de la ligne sélectionnée
-                // (accueil, playlist, historique) ou de la
+                // (playlist, historique) ou de la
                 // vidéo, par les
                 // mêmes callbacks que le clic droit, donc
                 // mêmes gardes, identité revérifiée et aucune
@@ -22143,13 +21184,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     || app.get_delete_open()
                     || app.get_text_edit_open()
                     || app.get_url_open();
-                let home_selected = {
-                    let history = history_home.borrow();
-                    HOME_SELECTION.with(|sel| {
-                        sel.try_borrow().ok()
-                            .and_then(|sel| sel.index(&history.recents))
-                    })
-                };
                 let (playlist_selected, playlist_current) = {
                     let playlist = playlist_sel.borrow();
                     (
@@ -22164,7 +21198,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let history_selected_row =
                     history_sidebar_selection_key.borrow()
                         .display_row(
-                            &history_home.borrow().recents,
+                            &history_key.borrow().recents,
                             &history_row_map_key.borrow(),
                         );
                 if let Some(target) =
@@ -22173,7 +21207,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         focused_panel(&app).0,
                         focused_panel(&app).1,
                         modal_open,
-                        home_selected,
                         playlist_selected,
                         playlist_current,
                         history_selected_row,
@@ -22198,9 +21231,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         );
                     use pandia_neuf::context_menu::KeyboardContextTarget;
                     match target {
-                        KeyboardContextTarget::Home(index) => {
-                            app.invoke_recent_context_menu(index as i32, x, y);
-                        }
                         KeyboardContextTarget::Playlist(index) => {
                             app.invoke_row_context_menu(index as i32, x, y);
                         }
@@ -22327,21 +21357,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     pandia_neuf::layout::panel_density(app.get_compact_interface())
                         .row_pitch,
                 );
-                let cols = app.get_recent_columns().max(1);
+                // Liste historique en une colonne :
+                // Haut/Bas d'une entrée, Page d'une page
+                // visible, Gauche/Droite gardent leur
+                // sens de lecture.
                 let delta = match key.as_str() {
-                    "Down" => Some(cols),
-                    "Up" => Some(-cols),
-                    "Right" if cols > 1 => Some(1),
-                    "Left" if cols > 1 => Some(-1),
-                    "PageDown" => Some(page * cols),
-                    "PageUp" => Some(-page * cols),
+                    "Down" => Some(1),
+                    "Up" => Some(-1),
+                    "PageDown" => Some(page),
+                    "PageUp" => Some(-page),
                     _ => None,
                 };
                 if let Some(delta) = delta {
                     let moved = history_sidebar_selection_key
                         .borrow_mut()
                         .move_by(
-                            &history_home.borrow().recents,
+                            &history_key.borrow().recents,
                             &history_row_map_key.borrow(),
                             delta,
                         );
@@ -22358,7 +21389,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let moved = history_sidebar_selection_key
                         .borrow_mut()
                         .select_edge(
-                            &history_home.borrow().recents,
+                            &history_key.borrow().recents,
                             &history_row_map_key.borrow(),
                             key.as_str() == "End",
                         );
@@ -22371,7 +21402,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let row = history_sidebar_selection_key
                         .borrow()
                         .display_row(
-                            &history_home.borrow().recents,
+                            &history_key.borrow().recents,
                             &history_row_map_key.borrow(),
                         );
                     if let Some(row) = row {
@@ -22383,104 +21414,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let row = history_sidebar_selection_key
                         .borrow()
                         .display_row(
-                            &history_home.borrow().recents,
+                            &history_key.borrow().recents,
                             &history_row_map_key.borrow(),
                         );
                     if let Some(row) = row {
                         app.invoke_history_remove(row as i32);
-                        return true;
-                    }
-                }
-            }
-            // Navigation clavier des récents de l'accueil
-            // façon IINA (cahier §3) : Haut/Bas/Page/Début/
-            // Fin déplacent la sélection bleue, Entrée
-            // ouvre le film sélectionné, Suppr retire
-            // l'entrée (fichier conservé, même retrait
-            // vérifié que le ✕ au survol). Accueil seul :
-            // aucun média, panneau, menu ni modale, sinon
-            // les touches gardent leur sens de lecture
-            // (Haut/Bas = volume pendant un film).
-            if !app.get_has_media() && !any_panel_open(&app)
-                && !menu_was_open && !ctrl && !alt && !shift
-                && !app.get_url_open()
-                && !app.get_crop_open() && !app.get_delogo_open()
-                && !app.get_text_edit_open()
-            {
-                // Page = page visible réelle des
-                // récents : hauteur défilante Slint et
-                // hauteur de ligne accueil, même modèle.
-                let page = pandia_neuf::history::page_step(
-                    app.get_recent_viewport_h(),
-                    app.get_recent_row_pitch(),
-                );
-                let cols = app.get_recent_columns().max(1);
-                let delta = match key.as_str() {
-                    "Down" => Some(cols),
-                    "Up" => Some(-cols),
-                    "Right" if cols > 1 => Some(1),
-                    "Left" if cols > 1 => Some(-1),
-                    "PageDown" => Some(page * cols),
-                    "PageUp" => Some(-page * cols),
-                    _ => None,
-                };
-                if let Some(delta) = delta {
-                    let moved = {
-                        let history = history_home.borrow();
-                        HOME_SELECTION.with(|sel| {
-                            sel.try_borrow_mut().is_ok_and(|mut sel| {
-                                sel.move_by(&history.recents, delta)
-                            })
-                        })
-                    };
-                    if moved {
-                        refresh_recents(&app, &history_home);
-                    }
-                    return true;
-                }
-                if matches!(key.as_str(), "Home" | "End") {
-                    let history = history_home.borrow();
-                    let index = if key.as_str() == "Home" {
-                        Some(0)
-                    } else {
-                        history.recents.len().checked_sub(1)
-                    };
-                    if let Some(index) = index {
-                        let moved = HOME_SELECTION.with(|sel| {
-                            sel.try_borrow_mut().is_ok_and(|mut sel| {
-                                sel.select(&history.recents, index)
-                            })
-                        });
-                        drop(history);
-                        if moved {
-                            refresh_recents(&app, &history_home);
-                        }
-                    }
-                    return true;
-                }
-                if key.as_str() == "Return" {
-                    let path = {
-                        let history = history_home.borrow();
-                        HOME_SELECTION.with(|sel| {
-                            sel.try_borrow().ok()
-                                .and_then(|sel| sel.index(&history.recents))
-                        }).and_then(|i| recent_path(&history, Some(i)))
-                    };
-                    if let Some(path) = path {
-                        open_path_home(std::path::PathBuf::from(path));
-                        return true;
-                    }
-                }
-                if key.as_str() == "Delete" {
-                    let index = {
-                        let history = history_home.borrow();
-                        HOME_SELECTION.with(|sel| {
-                            sel.try_borrow().ok()
-                                .and_then(|sel| sel.index(&history.recents))
-                        })
-                    };
-                    if let Some(index) = index {
-                        app.invoke_remove_recent(index as i32);
                         return true;
                     }
                 }
@@ -22509,7 +21447,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             match name.as_str() {
                 "open" => app.invoke_open_file(),
-                // Coller façon IINA, accueil compris.
+                // Coller façon IINA, état vide compris.
                 "paste" => paste_clipboard(),
                 // Raccourcis affichés dans les menus (Ctrl+…).
                 "open-new-window" => pick_and_spawn_new_window(&app),
@@ -23059,7 +21997,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     STARTUP_MEDIA_EXIT.fetch_add(1, Ordering::AcqRel);
                     return;
                 };
-                // Accueil sans média et aucun nettoyage en
+                // État vide sans média et aucun nettoyage en
                 // attente : aucun appel système du tout
                 // (ni HWND, ni is_minimized, ni status
                 // touches, ni SMTC). Le nettoyage après
@@ -23071,7 +22009,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 media_was_open = has_media;
                 // Veille inhibée : vidéo en lecture = écran
                 // et système éveillés, audio = système seul,
-                // pause/accueil/réglage coupé = relâché.
+                // pause/sans média/réglage coupé = relâché.
                 // Réglage relu à chaque cycle : le couper
                 // pendant un film relâche aussitôt.
                 let prevent_sleep = prefs_wake.try_borrow()
@@ -23165,7 +22103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // cycle reporté, aucun clignotement.
                 // Ligne unique sans bordure : sous-classe
                 // et géométrie de hit-test publiées dès
-                // l'accueil, média ou non (le tirage des
+                // l'état vide, média ou non (le tirage des
                 // bords ne peut pas attendre un film) ;
                 // aucun COM avant le chemin différé
                 // ci-dessous. Ombre DWM de la fenêtre
@@ -23276,7 +22214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // Jamais avant le premier frame
                     // presente ni sans media : COM et
                     // sous-classe barre des taches hors du
-                    // chemin critique de demarrage (accueil
+                    // chemin critique de demarrage (état vide
                     // sans media = aucun appel systeme).
                     if has_media
                         && FIRST_PRESENTED.load(Ordering::Acquire)
@@ -24083,7 +23021,6 @@ mod tests {
         // détecter eux-mêmes dans ce test.
         let src = include_str!("main.rs");
         let interdits = [
-            concat!("refresh_recents(&app, &history.", "borrow())"),
             concat!("apply_preferences(&app,&prefs.", "borrow()"),
             concat!(".borrow().save", "_to("),
             concat!("lock().un", "wrap()"),
@@ -24144,7 +23081,7 @@ mod tests {
         // Vidéo du 20 déc. 2026 : double-clic sur
         // l'exécutable frais = console noire et aucune
         // fenêtre pendant le chargement de libmpv. Release
-        // Windows sans console, accueil d'abord, moteur
+        // Windows sans console, état vide d'abord, moteur
         // différé par minuterie, rendu réarmé à son
         // arrivée, sonde perf rattachée au terminal parent.
         let main = include_str!("main.rs");
@@ -24240,7 +23177,7 @@ mod tests {
     #[test]
     fn fermeture_demarrage_journalisee_et_theme_amorce() {
         // Fermeture après quelques secondes du 20 déc.
-        // 2026 : accueil peint, journal arrêté après la
+        // 2026 : état vide peint, journal arrêté après la
         // configuration moteur, aucun « app.run termine ».
         // Thème amorcé (pas de publication forcée à ~5 s
         // vers des fenêtres jamais montrées), sorties et
@@ -24395,7 +23332,6 @@ mod tests {
             "keyboard_context_target",
             "KeyboardContextTarget::History(row)",
             "history_selected_row",
-            "invoke_recent_context_menu",
             "invoke_row_context_menu",
             "invoke_video_context_menu",
             "menu_keyboard_at",
@@ -24408,7 +23344,7 @@ mod tests {
     fn echap_rognage_capture_par_le_focus_scope_de_la_modale() {
         // Régression prouvée chez Redouane le 18 déc. :
         // Échap ne fermait pas l'éditeur de rognage. Cause :
-        // la modale est hors du FocusScope fs (accueil), une
+        // la modale est hors du FocusScope fs, une
         // touche rejetée par le TextInput focalisé ne remonte
         // jamais jusqu'à lui. La modale vit donc dans son
         // propre FocusScope ancêtre des champs, dont
@@ -24488,8 +23424,8 @@ mod tests {
     }
     #[test]
     fn modales_fermees_inertes_ne_bloquent_pas_les_clics() {
-        // Régression vidéo du 18 déc. : accueil maximisé,
-        // clics menus/récents/Ouvrir sans effet, fenêtre OS
+        // Régression vidéo du 18 déc. : fenêtre maximisée,
+        // clics menus sans effet, fenêtre OS
         // vivante. Les modales rognage/delogo sont des
         // FocusScope plein écran en derniers éléments :
         // fermées, elles doivent être totalement inertes
@@ -24762,7 +23698,6 @@ mod tests {
             "text: root.notes-title;",
             "for note[i] in root.notes: HorizontalLayout {",
             "wrap: word-wrap;",
-            "text: root.home-line;",
         ] {
             assert!(ui.contains(requis),
                     "fenêtre à propos incomplète : {requis}");
@@ -24800,8 +23735,7 @@ mod tests {
             "save_about_window_geometry",
             "restore_about_window_position",
             "about_window.on_close_window",
-            "app.set_app_version(pandia_neuf::about::version().into());",
-            "app.set_home_line(pandia_neuf::about::home_line(lang_en).into());",
+            "window.set_app_version(",
             "window.set_notes_title(content.notes_title.into());",
             "window.set_notes(slint::ModelRc::new",
         ] {
@@ -25080,54 +24014,63 @@ mod tests {
     }
 
     #[test]
-    fn accueil_recents_clavier_et_survol_cables() {
-        // Garde source accueil façon IINA (cahier §3) :
-        // lignes typées, sélection clavier par identité,
-        // ✕ au survol au-dessus de la ligne (jamais un
-        // clic qui ouvre le film en visant le retrait),
-        // retrait partagé avec l'Historique, touches
-        // gatées à l'accueil sans modale.
+    fn etat_vide_sans_accueil_ni_iptv() {
+        // Suppression accueil Reprendre + IPTV (décision
+        // Redouane 24 déc. 2026, absents de Nami) : état
+        // vide sobre seul, aucune carte/récent/monogramme/
+        // groupe/en-tête HTTP, dans l'UI comme dans
+        // main.rs. Historique, reprise, playlist locale
+        // et URL restent branchés.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         for requis in [
-            "history::HomeSelection",
-            "history::home_recent_details",
-            "history::HomeRecentKind::of",
-            "app.set_recent_rows",
-            "app.set_recent_selected",
-            "app.on_remove_recent",
-            "remove_history_entry_at(&app, &history, &history_path, index)",
-            "sel.move_by(&history.recents, delta)",
-            "app.invoke_remove_recent(index as i32)",
-            "!app.get_has_media() && !any_panel_open(&app)",
-            "app.on_recent_context_menu",
-            "app.on_show_recent",
-            "should_open_home_context(",
-            "RowKind::Home",
-            "show_path_in_explorer(&app, &path)",
+            "visible: root.empty-shown;",
+            "Déposez une vidéo ici",
+            "Ctrl+O pour ouvrir un fichier",
+            "width: 56px; height: 56px;",
+            "spacing: 12px;",
         ] {
-            assert!(main.contains(requis), "main.rs : {requis}");
+            assert!(ui.contains(requis), "état vide absent : {requis}");
+        }
+        for absent in [
+            concat!("Home", "Recent"),
+            concat!("recent-", "rows"),
+            concat!("resume-", "label"),
+            concat!("home-", "large"),
+            concat!("logo-", "initials"),
+            concat!("playlist-", "grouped"),
+            concat!("open-", "recent"),
+            concat!("remove-", "recent"),
+            concat!("resume-", "last"),
+        ] {
+            assert!(!ui.contains(absent),
+                "accueil/IPTV revenu dans l'UI : {absent}");
+        }
+        for absent in [
+            concat!("Home", "Selection"),
+            concat!("home_", "thumbnails"),
+            concat!("refresh_", "recents"),
+            concat!("poll_home_", "thumbnails"),
+            concat!("RowKind::", "Home"),
+            concat!("should_open_home_", "context"),
+            concat!("headers_not_in_", "mpv"),
+            concat!("Http", "Headers"),
+            concat!("playlist_collapsed_", "groups"),
+            concat!("channel_", "monogram"),
+            concat!("expand-", "all\" | \"collapse-", "all"),
+        ] {
+            assert!(!main.contains(absent),
+                "accueil/IPTV revenu dans main.rs : {absent}");
         }
         for requis in [
-            "export struct HomeRecent",
-            "callback remove-recent(int);",
-            "accessible-item-selected: row.selected;",
-            "changed recent-selected => {",
-            "root.remove-recent(i);",
-            "callback recent-context-menu(int, float, float);",
-            "callback show-recent(int);",
-            "root.recent-context-menu(i,",
-            "root.show-recent(i);",
+            "remove_history_entry_at(&app, &history, &history_path, index)",
+            "app.on_open_url(move |url|",
+            "pandia_neuf::panels::playlist_display_rows(",
+            "show_path_in_explorer(&app, &path)",
         ] {
-            assert!(ui.contains(requis), "app.slint : {requis}");
+            assert!(main.contains(requis),
+                "fonction gardée absente : {requis}");
         }
-        // Le ✕ est déclaré après la zone de ligne :
-        // au-dessus, son clic ne traverse pas vers
-        // l'ouverture du film.
-        let row = ui.find("root.open-recent(i)").unwrap();
-        let remove = ui.find("root.remove-recent(i)").unwrap();
-        assert!(row < remove);
-        assert!(!ui.contains("recent-titles"));
     }
 
     #[test]

@@ -321,7 +321,7 @@ fn dir_name_is(dir: &Path, names: &[&str]) -> bool {
 /// ou avec triple de cible entre `target` et le profil.
 /// La DLL de développement est posée à la racine du projet,
 /// pas dans `target/<profil>` : sans ce candidat, lancer
-/// l'exécutable fraîchement compilé donnait un accueil sans
+/// l'exécutable fraîchement compilé donnait un état vide sans
 /// moteur et un film noir (vidéos de Redouane, 20 déc. 2026).
 ///
 /// Borné à ces formes exactes, et la racine rendue doit
@@ -409,7 +409,7 @@ fn lib_candidates_checked(
 /// doit lire quoi faire, pas un chemin de 200 caractères.
 /// Persistante tant que le moteur est absent (main.rs) :
 /// une erreur fatale ne s'efface pas après 3 secondes en
-/// laissant un accueil propre puis un film noir sans cause.
+/// laissant un état vide propre puis un film noir sans cause.
 pub fn engine_unavailable_notice(lang_en: bool) -> &'static str {
     if lang_en {
         "Video engine unavailable: reinstall Pandia (libmpv DLL missing)."

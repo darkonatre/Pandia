@@ -2,7 +2,7 @@
 //! Windows : un film en lecture garde l'écran et le système
 //! éveillés, un MP3 garde seulement le système éveillé (pas
 //! de raison de forcer l'écran pour de l'audio), pause,
-//! accueil, réglage coupé et fermeture relâchent tout.
+//! état vide, réglage coupé et fermeture relâchent tout.
 //!
 //! Windows : `SetThreadExecutionState` de kernel32, lié
 //! directement (bibliothèque système connue, aucune
@@ -234,7 +234,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decision_video_audio_pause_accueil_reglage() {
+    fn decision_video_audio_pause_etat_vide_reglage() {
         assert_eq!(desired(true, true, false, false, true), WakeRequest::Display);
         assert_eq!(desired(true, true, false, true, true), WakeRequest::System);
         assert_eq!(desired(true, true, true, false, true), WakeRequest::None);

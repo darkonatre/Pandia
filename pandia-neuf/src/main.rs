@@ -18295,10 +18295,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         open_settings_window(0);
                     }
                     // Raccourcis clavier façon Nami : page
-                    // Raccourcis des Réglages (index 6,
+                    // Raccourcis des Réglages (index 7,
                     // panels.rs), même fenêtre séparée.
                     "pandia.raccourcis" => {
-                        open_settings_window(6);
+                        open_settings_window(7);
                     }
                     // Réglages rapides façon Nami : même
                     // bascule que l'outil OSC « quick ».
@@ -20711,7 +20711,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // Maj+Ctrl+K/S/P façon Nami : page
                 // Raccourcis, bascules réglages rapides
                 // et playlist (mêmes outils que l'OSC).
-                "shortcuts" => open_settings_window(6),
+                "shortcuts" => open_settings_window(7),
                 "quick-settings" => app.invoke_tool_clicked("quick".into()),
                 "playlist-toggle" => app.invoke_tool_clicked("playlist".into()),
                 "playlist" => { open_panel(&app, 1, 0); refresh(); }

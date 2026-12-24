@@ -276,6 +276,24 @@ export global Palette {
     out property <color> glass-border: high-contrast ? hc-window-text : light ? #1c1c1e24 : #ffffff24;
     out property <color> glass-specular-top: high-contrast ? transparent : light ? #ffffff8c : #ffffff38;
     out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
+    // Échelle typographique stricte (refonte 24 déc.) :
+    // texte 20/16/14/13/12/11/9, compact = un cran sous
+    // (13/12/11/10/9/8), titres display 28/22, monogrammes
+    // décoratifs 72/44. Aucune autre taille littérale :
+    // garde source theme::echelle_typographique_stricte.
+    // Segoe UI Variable partout, graisses 400/600/700
+    // seulement (pas de 500 : rendu Segoe variable
+    // incohérent aux petites tailles, semibold = 600).
+    // Exception documentée : OSD et mini-lecteur musique
+    // multiplient par root.k (k = 1 hors musique).
+    out property <length> font-display: 28px;
+    out property <length> font-title: 20px;
+    out property <length> font-subtitle: 16px;
+    out property <length> font-panel-title: 14px;
+    out property <length> font-body: 13px;
+    out property <length> font-row: 12px;
+    out property <length> font-small: 11px;
+    out property <length> font-micro: 9px;
 }
 
 // Compteur de recherche : affichage visuel immédiat,
@@ -2272,13 +2290,18 @@ component SidebarPanel inherits Rectangle {
                     // en cours de glisser : emplacement
                     // d'origine en creux bleu, le fantôme
                     // qui suit le pointeur porte le titre.
+                    // Liste continue façon IINA : aucune
+                    // carte par ligne hors groupes, fond
+                    // transparent au repos, teinte seulement
+                    // survol / en cours / sélectionnée,
+                    // filet inset entre lignes ci-dessous.
                     background: root.card-mode
                         || panel-row.group-card ? transparent
                         : root.playlist-dragging && (i == root.playlist-drag-from || (root.playlist-drag-multi && item.selected)) ? Palette.accent-soft-15
                         : root.history-mode && item.selected ? Palette.accent-soft-35
                         : root.playlist-mode && i == root.panel-current-index ? Palette.accent-soft-20
                         : root.playlist-mode && item.selected ? Palette.veil-18
-                        : pi-touch.has-hover ? Palette.veil-12 : Palette.veil-05;
+                        : pi-touch.has-hover && item.enabled ? Palette.veil-12 : transparent;
                     // Bordure blanche = sélectionnée
                     // playlist, y compris sur le fond monochrome
                     // du film en cours : les deux états se
@@ -2326,6 +2349,20 @@ component SidebarPanel inherits Rectangle {
                             && item.enabled
                             ? Palette.veil-12 : Palette.veil-08;
                         animate background { duration: root.hover-dur; easing: ease-out; }
+                    }
+                    // Filet de liste continue : entre
+                    // lignes hors cartes aussi, jamais
+                    // avant la première ni après un en-tête
+                    // de groupe déjà porté par sa carte.
+                    if !root.card-mode && !panel-row.group-card
+                            && i > 0: Rectangle {
+                        accessible-role: none;
+                        x: root.compact ? 10px : 12px;
+                        y: -root.effective-row-spacing / 2;
+                        width: parent.width
+                            - (root.compact ? 20px : 24px);
+                        height: 1px;
+                        background: Palette.veil-12;
                     }
                     if (root.card-mode || panel-row.group-card)
                             && !panel-row.card-first-effective: Rectangle {
@@ -3814,7 +3851,7 @@ component SidebarPanel inherits Rectangle {
                     accessible-role: text;
                     accessible-label: root.empty-title;
                     text: root.empty-title;
-                    font-size: root.panel-row-font + 2px;
+                    font-size: root.panel-title-font;
                     font-weight: 600;
                     color: Palette.text;
                     horizontal-alignment: center;
@@ -4943,14 +4980,14 @@ export component App inherits Window {
     property <length> panel-row-h: root.compact-interface ? 28px : 34px;
     property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;
     property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;
-    property <length> panel-row-font: root.compact-interface ? 11px : 12px;
+    property <length> panel-row-font: root.compact-interface ? Palette.font-small : Palette.font-row;
     property <length> panel-tab-h: root.compact-interface ? 26px : 32px;
-    property <length> panel-tab-font: root.compact-interface ? 10px : 11px;
+    property <length> panel-tab-font: root.compact-interface ? 10px : Palette.font-small;
     property <length> panel-header-h: root.compact-interface ? 26px : 32px;
-    property <length> panel-title-font: root.compact-interface ? 13px : 14px;
+    property <length> panel-title-font: root.compact-interface ? Palette.font-body : Palette.font-panel-title;
     property <length> panel-footer-h: root.compact-interface ? 26px : 30px;
     property <length> panel-footer2-h: root.compact-interface ? 28px : 34px;
-    property <length> panel-footer-font: root.compact-interface ? 11px : 12px;
+    property <length> panel-footer-font: root.compact-interface ? Palette.font-small : Palette.font-row;
     property <length> panel-hover-btn: root.compact-interface ? 24px : 28px;
     // Densité OSC + menus (layout::chrome_density, cahier
     // §5/§6) : compact resserre les respirations verticales
@@ -11167,13 +11204,40 @@ export component SettingsWindow inherits Window {
                                                 max(1, item.description-lines) * 16px,
                                                 settings-desc.preferred-height))
                                         : (root.compact ? 36px : 40px);
-                            border-radius: item.header ? 0px : 10px;
-                            background: item.header ? transparent
-                                : settings-row-touch.has-hover
-                                    ? Palette.veil-12 : Palette.veil-05;
-                            border-width: item.header ? 0px : 1px;
-                            border-color: Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
+                            // Groupe continu façon IINA :
+                            // fond interne peint jusqu'à la
+                            // ligne précédente du groupe,
+                            // coins aux seuls bords, filet
+                            // inset entre champs. Aucune
+                            // carte individuelle, aucune
+                            // bordure par champ.
+                            if !item.header: Rectangle {
+                                accessible-role: none;
+                                x: 0px;
+                                y: item.group-first ? 0px : -4px;
+                                width: parent.width;
+                                height: parent.height
+                                    + (item.group-first ? 0px : 4px);
+                                border-top-left-radius:
+                                    item.group-first ? 10px : 0px;
+                                border-top-right-radius:
+                                    item.group-first ? 10px : 0px;
+                                border-bottom-left-radius:
+                                    item.group-last ? 10px : 0px;
+                                border-bottom-right-radius:
+                                    item.group-last ? 10px : 0px;
+                                background: settings-row-touch.has-hover
+                                    ? Palette.veil-12 : Palette.veil-08;
+                                animate background { duration: root.hover-dur; easing: ease-out; }
+                            }
+                            if !item.header && !item.group-first: Rectangle {
+                                accessible-role: none;
+                                x: 12px;
+                                y: -2px;
+                                width: parent.width - 24px;
+                                height: 1px;
+                                background: Palette.veil-12;
+                            }
                             if item.header: Text {
                                 accessible-role: text;
                                 accessible-label: item.accessible-label;

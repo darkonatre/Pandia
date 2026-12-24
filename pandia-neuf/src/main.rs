@@ -13060,6 +13060,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 accessible_label: pandia_neuf::settings_window::page_title_lang(
                                     page.id, page.title, en).into(),
                             }).collect::<Vec<_>>();
+                        let group_bounds =
+                            pandia_neuf::settings_window::settings_group_bounds(&display);
                         let rows = display.iter().map(|row| {
                             if let Some(header) = &row.header {
                                 return panel_row(
@@ -13177,6 +13179,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         label),
                                 }.into();
                             }
+                            row
+                        }).collect::<Vec<PanelRow>>();
+                        let rows = rows.into_iter().enumerate().map(|(i, mut row)| {
+                            // Groupe continu façon IINA :
+                            // bornes pures, indices intacts.
+                            let (grouped, first, last) = group_bounds[i];
+                            row.grouped = grouped;
+                            row.group_first = first;
+                            row.group_last = last;
                             row
                         }).collect::<Vec<PanelRow>>();
                         let page = &pr.pages[selected];
@@ -20206,6 +20217,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 render_avg_ms: s.render_avg_ms,
                                 render_p95_ms: s.render_p95_ms,
                                 render_max_ms: s.render_max_ms,
+                                frame_interval_p95_ms: s.frame_interval_p95_ms,
+                                frame_intervals: s.frame_intervals,
+                                long_frames: s.long_frames,
+                                stall_frames: s.stall_frames,
                                 frame_drops: drops.or(s.frame_drops),
                                 frame_drops_peak: s.frame_drops_peak,
                                 decoder_drops: decoder,

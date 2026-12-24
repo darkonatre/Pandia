@@ -17,6 +17,18 @@ const SAMPLE_EVERY: Duration = Duration::from_millis(500);
 /// Au-delà de 2 s sans rendu, le taux affiché retombe à 0
 /// (pause, fenêtre masquée) au lieu d'un vieux chiffre figé.
 const FPS_STALE_AFTER: Duration = Duration::from_secs(2);
+/// Intervalle entre deux rendus au-delà duquel on est en
+/// repos (pause, aucun redessin demandé), pas en saccade :
+/// exclu des frame times, sinon une pause gonflerait le p95.
+const FRAME_INTERVAL_MAX: Duration = Duration::from_millis(250);
+/// Image longue : intervalle actif au-delà de 25 ms
+/// (sous 40 rendus/s pendant une animation continue,
+/// visible même sur écran 60 Hz, très visible à 144 Hz).
+const LONG_FRAME_AFTER: Duration = Duration::from_millis(25);
+/// Blocage franc : intervalle actif au-delà de 100 ms,
+/// compté à part des images longues (un stall de 300 ms
+/// n'a pas le même sens qu'une image à 26 ms).
+const STALL_AFTER: Duration = Duration::from_millis(100);
 
 /// Instantané typé des mesures, consommé par le diagnostic
 /// copiable (diagnostic.rs) : aucun texte libre, donc aucun
@@ -31,6 +43,16 @@ pub struct PerfSnapshot {
     pub render_avg_ms: Option<f64>,
     pub render_p95_ms: Option<f64>,
     pub render_max_ms: Option<f64>,
+    /// Frame time réel : intervalle entre rendus actifs
+    /// (repos > 250 ms exclu), p95 de l'anneau. Distinct du
+    /// temps de rendu : c'est lui que l'œil perçoit.
+    pub frame_interval_p95_ms: Option<f64>,
+    /// Intervalles actifs mesurés dans la session.
+    pub frame_intervals: u64,
+    /// Images longues (> 25 ms) parmi les intervalles actifs.
+    pub long_frames: u64,
+    /// Blocages francs (> 100 ms) parmi les intervalles.
+    pub stall_frames: u64,
     pub resizes: u64,
     /// Dernier `frame-drop-count` libmpv connu.
     pub frame_drops: Option<i64>,
@@ -57,6 +79,10 @@ pub struct Metrics {
     pub fps: f64,
     last_render_at: Option<Instant>,
     render_ring: VecDeque<Duration>,
+    interval_ring: VecDeque<Duration>,
+    frame_intervals: u64,
+    long_frames: u64,
+    stall_frames: u64,
     frame_drops: Option<i64>,
     frame_drops_peak: Option<i64>,
     ram_mb: Option<f64>,
@@ -87,6 +113,22 @@ impl Metrics {
             self.render_ring.pop_front();
         }
         self.render_ring.push_back(took);
+        if let Some(prev) = self.last_render_at {
+            let gap = now.duration_since(prev);
+            if gap <= FRAME_INTERVAL_MAX {
+                self.frame_intervals += 1;
+                if gap > LONG_FRAME_AFTER {
+                    self.long_frames += 1;
+                }
+                if gap > STALL_AFTER {
+                    self.stall_frames += 1;
+                }
+                if self.interval_ring.len() >= RENDER_RING {
+                    self.interval_ring.pop_front();
+                }
+                self.interval_ring.push_back(gap);
+            }
+        }
         self.last_render_at = Some(now);
         match self.window_start {
             None => { self.window_start = Some(now); self.window_frames = 1; }
@@ -172,6 +214,10 @@ impl Metrics {
             render_p95_ms: percentile95_ms(&self.render_ring),
             render_max_ms: (self.frames > 0)
                 .then(|| self.render_max.as_secs_f64() * 1000.0),
+            frame_interval_p95_ms: percentile95_ms(&self.interval_ring),
+            frame_intervals: self.frame_intervals,
+            long_frames: self.long_frames,
+            stall_frames: self.stall_frames,
             resizes: self.resizes,
             frame_drops: self.frame_drops,
             frame_drops_peak: self.frame_drops_peak,
@@ -190,13 +236,17 @@ impl Metrics {
             v.map(|x| format!("{x:.0} {unit}")).unwrap_or_else(|| "n/d".into())
         };
         format!(
-            "session {:.0} s · rendus {} · {:.1} rendus/s · rendu moy {} p95 {} max {} · resize {} · images perdues {} (pic {}) · RAM {} (pic {}) · CPU {}",
+            "session {:.0} s · rendus {} · {:.1} rendus/s · rendu moy {} p95 {} max {} · frame p95 {} · images longues {}/{} (blocages {}) · resize {} · images perdues {} (pic {}) · RAM {} (pic {}) · CPU {}",
             s.uptime_s,
             s.renders,
             s.render_fps,
             s.render_avg_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
             s.render_p95_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
             s.render_max_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
+            s.frame_interval_p95_ms.map(|v| format!("{v:.2} ms")).unwrap_or_else(|| "n/d".into()),
+            s.long_frames,
+            s.frame_intervals,
+            s.stall_frames,
             s.resizes,
             s.frame_drops.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
             s.frame_drops_peak.map(|v| v.to_string()).unwrap_or_else(|| "n/d".into()),
@@ -454,6 +504,25 @@ mod tests {
         m.record_render_at((800, 600), Duration::from_millis(1), t0 + Duration::from_secs(1));
         assert!(m.render_fps_at(t0 + Duration::from_secs(1)) > 0.0);
         assert_eq!(m.render_fps_at(t0 + Duration::from_secs(10)), 0.0);
+    }
+
+    #[test]
+    fn frame_times_repos_exclu_images_longues_comptees() {
+        let mut m = Metrics::new();
+        let t0 = Instant::now();
+        // Animation continue à ~144 Hz : intervalles 7 ms.
+        for i in 0..20u64 {
+            m.record_render_at((800, 600), Duration::from_millis(1), t0 + Duration::from_millis(i * 7));
+        }
+        // Une saccade de 40 ms, puis une pause de 5 s (repos).
+        m.record_render_at((800, 600), Duration::from_millis(1), t0 + Duration::from_millis(19 * 7 + 40));
+        m.record_render_at((800, 600), Duration::from_millis(1), t0 + Duration::from_secs(6));
+        let s = m.snapshot();
+        assert_eq!(s.frame_intervals, 20, "pause exclue : {s:?}");
+        assert_eq!(s.long_frames, 1);
+        let p95 = s.frame_interval_p95_ms.unwrap();
+        assert!(p95 <= 40.0 && p95 >= 7.0, "p95 frame {p95}");
+        assert!(m.summary().contains("images longues 1/20 (blocages 0)"));
     }
 
     #[test]

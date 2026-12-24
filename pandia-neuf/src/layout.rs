@@ -2774,9 +2774,9 @@ mod tests {
             "property <length> panel-row-h: root.compact-interface ? 28px : 34px;",
             "property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;",
             "property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;",
-            "property <length> panel-row-font: root.compact-interface ? 11px : 12px;",
+            "property <length> panel-row-font: root.compact-interface ? Palette.font-small : Palette.font-row;",
             "property <length> panel-tab-h: root.compact-interface ? 26px : 32px;",
-            "property <length> panel-tab-font: root.compact-interface ? 10px : 11px;",
+            "property <length> panel-tab-font: root.compact-interface ? 10px : Palette.font-small;",
             // Sidebars sous le chrome du haut, onglets jamais
             // coupés par titre + menus (tests écran 22 déc.).
             "property <length> sidebar-top-y: root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible",

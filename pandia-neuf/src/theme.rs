@@ -642,6 +642,54 @@ mod tests {
     }
 
     #[test]
+    fn echelle_typographique_stricte() {
+        // Échelle stricte refonte : texte 20/16/14/13/12/11/9,
+        // compact un cran sous (10/9/8), display 28/22,
+        // monogrammes décoratifs 72/44. Toute autre taille
+        // littérale dans font-size est refusée, graisses
+        // 400/600/700 seulement (pas de 500). Les tokens
+        // Palette.font-* portent l'échelle, les expressions
+        // root./min(/max( sont relues à leurs littéraux.
+        const TAILLES: [i64; 13] = [8, 9, 10, 11, 12, 13, 14, 16, 20, 22, 28, 44, 72];
+        for (n, line) in UI.lines().enumerate() {
+            if let Some(pos) = line.find("font-size:") {
+                let expr = &line[pos + "font-size:".len()..];
+                let expr = expr.split(';').next().unwrap_or("");
+                let mut num = String::new();
+                let mut chars = expr.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c.is_ascii_digit() {
+                        num.push(c);
+                    } else {
+                        if c == 'p' && chars.peek() == Some(&'x') && !num.is_empty() {
+                            let v: i64 = num.parse().unwrap();
+                            // Conversion nombre→longueur
+                            // (`* 1px`, OSD) : pas une taille.
+                            assert!(v == 1 || TAILLES.contains(&v),
+                                "taille hors échelle {v}px ligne {} : {}", n + 1, line.trim());
+                        }
+                        num.clear();
+                    }
+                }
+            }
+            if let Some(pos) = line.find("font-weight:") {
+                let expr = line[pos + "font-weight:".len()..].trim();
+                if let Some(w) = expr.split(|c: char| !c.is_ascii_digit()).next()
+                    .filter(|w| !w.is_empty()) {
+                    assert!(["400", "600", "700"].contains(&w),
+                        "graisse hors échelle {w} ligne {} : {}", n + 1, line.trim());
+                }
+            }
+        }
+        for token in ["font-display: 28px", "font-title: 20px",
+                      "font-subtitle: 16px", "font-panel-title: 14px",
+                      "font-body: 13px", "font-row: 12px",
+                      "font-small: 11px", "font-micro: 9px"] {
+            assert!(UI.contains(token), "token typographique absent : {token}");
+        }
+    }
+
+    #[test]
     fn app_slint_toute_animation_respecte_le_reglage() {
         // Chaque durée nommée est coupée à 0 ms par le réglage.
         let mut named = Vec::new();

@@ -655,6 +655,25 @@ pub fn browse_outcome(
 /// groupe correspond, ordre IINA conservé. Aucun résultat
 /// = liste vide, l'interface dit honnêtement qu'aucun
 /// réglage ne correspond.
+/// Bornes de groupe continu façon IINA/macOS pour chaque
+/// ligne affichée : (groupé, premier, dernier). Un champ
+/// est groupé avec ses voisins sous le même en-tête ;
+/// premier = juste après un en-tête (ou en tête de liste),
+/// dernier = juste avant un en-tête (ou en fin de liste).
+/// En-têtes jamais groupés. Aucune ligne ajoutée ni
+/// déplacée : les indices d'action ne bougent pas, la
+/// recherche groupe ses résultats sous leur en-tête.
+pub fn settings_group_bounds(rows: &[SettingsDisplayRow]) -> Vec<(bool, bool, bool)> {
+    rows.iter().enumerate().map(|(i, row)| {
+        if row.header.is_some() {
+            return (false, false, false);
+        }
+        let first = i == 0 || rows[i - 1].header.is_some();
+        let last = i + 1 == rows.len() || rows[i + 1].header.is_some();
+        (true, first, last)
+    }).collect()
+}
+
 pub fn settings_display_rows(
     prefs: &Preferences,
     selected_page: usize,
@@ -1506,5 +1525,27 @@ mod tests {
             !ui.contains("root.panel == 4"),
             "ancien panneau Réglages revenu en doublon"
         );
+    }
+
+    #[test]
+    fn groupes_continus_bornes_sans_deplacer_indices() {
+        let h = |t: &str| SettingsDisplayRow::header(t.into(), 0, "Page", t);
+        let f = |id: &str| SettingsDisplayRow::field(id, 0, "Page", "S");
+        let rows = vec![h("A"), f("a1"), f("a2"), h("B"), f("b1"), h("C"), f("c1"), f("c2"), f("c3")];
+        assert_eq!(settings_group_bounds(&rows), vec![
+            (false, false, false),
+            (true, true, false),
+            (true, false, true),
+            (false, false, false),
+            (true, true, true),
+            (false, false, false),
+            (true, true, false),
+            (true, false, false),
+            (true, false, true),
+        ]);
+        assert!(settings_group_bounds(&[]).is_empty());
+        // Sans en-tête (recherche dégénérée) : un seul groupe.
+        assert_eq!(settings_group_bounds(&[f("x"), f("y")]),
+            vec![(true, true, false), (true, false, true)]);
     }
 }

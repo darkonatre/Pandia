@@ -3062,7 +3062,7 @@ impl Preferences {
                     choice_field("video.default_rotation", "Rotation", &["0°", "90°", "180°", "270°"], 0),
                 ]),
                 section("Captures", vec![
-                    choice_field("video.screenshot_format", "Format des captures", &["PNG", "JPEG"], 0),
+                    choice_field("video.screenshot_format", "Format des captures", &["png", "jpg", "webp", "jxl"], 0),
                     number_field("video.screenshot_quality", "Qualité JPEG", 90.0, 1.0, 100.0, 1.0, "%"),
                 ]),
             ]),
@@ -3592,7 +3592,7 @@ impl Preferences {
     ///   `video.default_rotation` → `video-rotate` (mêmes valeurs que les
     ///   réglages rapides, via [`AspectRatio`]/[`Rotation`]) ;
     /// - `general.screenshot_folder` → `screenshot-directory` (vide =
-    ///   dossier courant, défaut mpv), `video.screenshot_format` →
+    ///   dossier Images, défaut Nami), `video.screenshot_format` →
     ///   `screenshot-format`, `video.screenshot_quality` →
     ///   `screenshot-jpeg-quality` ;
     /// - `audio.max_volume` → `volume-max`, `audio.output_device` →
@@ -3664,7 +3664,10 @@ impl Preferences {
 
         // Captures d'écran.
         let screenshot_dir = sanitize_single_line(&self.pref_text("general.screenshot_folder", ""), "");
-        push(&mut props, "screenshot-directory", screenshot_dir);
+        let pictures = crate::screenshot::pictures_dir();
+        push(&mut props, "screenshot-directory",
+            crate::screenshot::screenshot_directory_property(
+                &screenshot_dir, pictures.as_deref()));
         push(
             &mut props,
             "screenshot-format",
@@ -3747,6 +3750,8 @@ fn hwdec_value(choice: usize) -> &'static str {
 fn screenshot_format_value(choice: usize) -> &'static str {
     match choice {
         1 => "jpeg",
+        2 => "webp",
+        3 => "jxl",
         _ => "png",
     }
 }
@@ -5853,12 +5858,16 @@ mod tests {
     #[test]
     fn prefs_mpv_defauts_exactement() {
         let props = Preferences::new().mpv_properties();
+        let pictures = crate::screenshot::pictures_dir();
+        let expected_screenshot_dir =
+            crate::screenshot::screenshot_directory_property(
+                "", pictures.as_deref());
         let expected: Vec<(String, String)> = [
             ("hwdec", "auto-safe"),
             ("deinterlace", "no"),
             ("video-aspect-override", "-1"),
             ("video-rotate", "0"),
-            ("screenshot-directory", ""),
+            ("screenshot-directory", expected_screenshot_dir.as_str()),
             ("screenshot-format", "png"),
             ("screenshot-jpeg-quality", "90"),
             ("volume-max", "130"),

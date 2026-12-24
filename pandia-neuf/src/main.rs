@@ -904,6 +904,11 @@ fn panel_row(label: String, accessible_label: String,
         value: value.into(),
         kind, checkable, checked, header, enabled,
         browse: false,
+        folder_actions: false,
+        folder_reset_enabled: false,
+        browse_text: "".into(),
+        folder_open_label: "".into(),
+        folder_reset_label: "".into(),
         browse_label: "".into(),
         missing: false,
         selected: false,
@@ -6079,8 +6084,10 @@ fn take_screenshot(
     std::thread::spawn(move || {
         let current_dir = std::env::current_dir()
             .unwrap_or_else(|_| Settings::data_dir());
+        let pictures = pandia_neuf::screenshot::pictures_dir();
         let dir = pandia_neuf::screenshot::screenshot_dir(
             &folder,
+            pictures.as_deref(),
             &current_dir,
         );
         // Unique court : `create_new` + séquence de
@@ -11710,20 +11717,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 // valeur visible sous le libellé.
                                 let current = field.as_text()
                                     .unwrap_or("").trim();
-                                row.browse_label = match (en, current.is_empty()) {
-                                    (true, true) => format!(
-                                        "Browse… — {}, no folder chosen",
-                                        label),
-                                    (true, false) => format!(
-                                        "Browse… — {}, currently {current}",
-                                        label),
-                                    (false, true) => format!(
-                                        "Parcourir… — {}, aucun dossier choisi",
-                                        label),
-                                    (false, false) => format!(
-                                        "Parcourir… — {}, actuellement {current}",
-                                        label),
-                                }.into();
+                                if field.id == "general.screenshot_folder" {
+                                    // Dossier captures façon
+                                    // Nami : chemin effectif
+                                    // toujours montré (Images
+                                    // par défaut), Ouvrir /
+                                    // Changer… / Utiliser
+                                    // Images, reset grisé au
+                                    // défaut.
+                                    let pictures =
+                                        pandia_neuf::screenshot::pictures_dir();
+                                    let effective =
+                                        pandia_neuf::screenshot::screenshot_dir(
+                                            current,
+                                            pictures.as_deref(),
+                                            std::path::Path::new("."));
+                                    let shown =
+                                        effective.to_string_lossy().into_owned();
+                                    row.value = shown.clone().into();
+                                    row.folder_actions = true;
+                                    row.folder_reset_enabled =
+                                        !pandia_neuf::screenshot::is_default_screenshot_dir(
+                                            current, pictures.as_deref());
+                                    row.browse_text = if en {
+                                        "Change…".into()
+                                    } else {
+                                        "Changer…".into()
+                                    };
+                                    row.browse_label = if en {
+                                        format!("Change… — {label}, currently {shown}")
+                                    } else {
+                                        format!("Changer… — {label}, actuellement {shown}")
+                                    }.into();
+                                    row.folder_open_label = if en {
+                                        format!("Open folder — {shown}")
+                                    } else {
+                                        format!("Ouvrir le dossier — {shown}")
+                                    }.into();
+                                    row.folder_reset_label = if en {
+                                        "Use Pictures — screenshot folder".into()
+                                    } else {
+                                        "Utiliser Images — dossier des captures".into()
+                                    };
+                                } else {
+                                    row.browse_label = match (en, current.is_empty()) {
+                                        (true, true) => format!(
+                                            "Browse… — {}, no folder chosen",
+                                            label),
+                                        (true, false) => format!(
+                                            "Browse… — {}, currently {current}",
+                                            label),
+                                        (false, true) => format!(
+                                            "Parcourir… — {}, aucun dossier choisi",
+                                            label),
+                                        (false, false) => format!(
+                                            "Parcourir… — {}, actuellement {current}",
+                                            label),
+                                    }.into();
+                                }
                             }
                             row
                         }).collect::<Vec<PanelRow>>();
@@ -13389,9 +13440,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     } else {
                         format!("Parcourir… — {label}")
                     });
-                if let Some(start) =
-                    pandia_neuf::settings_window::browse_start_dir(&current)
+                let start = if field_id == "general.screenshot_folder"
+                    && current.trim().is_empty()
                 {
+                    pandia_neuf::screenshot::pictures_dir()
+                        .filter(|dir| dir.is_dir())
+                } else {
+                    pandia_neuf::settings_window::browse_start_dir(&current)
+                };
+                if let Some(start) = start {
                     dialog = dialog.set_directory(start);
                 }
                 let chosen = dialog.pick_folder();
@@ -13405,6 +13462,96 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 *editing_field.borrow_mut() = field_id;
                 text_from_settings.set(true);
                 app.invoke_text_edit_accepted(text.into());
+            });
+        }
+        {
+            // Dossier captures façon Nami : Ouvrir le
+            // dossier effectif (Images par défaut, créé
+            // si absent comme à la capture) et Utiliser
+            // Images (vide stocké, même chemin d'édition
+            // validée que Changer…).
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let row_map = row_map.clone();
+            let prefs = prefs.clone();
+            let refresh = refresh.clone();
+            settings_window.on_open_folder_clicked(move |index| {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let Some(field_id) = row_map.borrow()
+                    .get(index.max(0) as usize)
+                    .and_then(|row| row.field_id.clone()) else {
+                    return;
+                };
+                if field_id != "general.screenshot_folder" { return; }
+                let current = {
+                    let pr = prefs.borrow();
+                    let Some(field) = pr.field(&field_id) else { return };
+                    if field.scope.is_out_of_scope() { return; }
+                    field.as_text().unwrap_or("").to_string()
+                };
+                let pictures = pandia_neuf::screenshot::pictures_dir();
+                let cwd = std::env::current_dir()
+                    .unwrap_or_else(|_| Settings::data_dir());
+                let dir = pandia_neuf::screenshot::screenshot_dir(
+                    &current, pictures.as_deref(), &cwd);
+                let outcome = std::fs::create_dir_all(&dir)
+                    .map_err(|e| if app.get_lang_en() {
+                        format!("Could not open the screenshot folder: {e}")
+                    } else {
+                        format!("Ouverture du dossier des captures impossible : {e}")
+                    })
+                    .and_then(|()| {
+                        open_in_explorer(&dir, false, app.get_lang_en())
+                    });
+                if let Err(e) = outcome {
+                    app.set_notice(e.into());
+                }
+                refresh();
+            });
+        }
+        {
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let row_map = row_map.clone();
+            let prefs = prefs.clone();
+            let editing_field = editing_field.clone();
+            let text_from_settings = text_from_settings.clone();
+            let refresh = refresh.clone();
+            settings_window.on_reset_folder_clicked(move |index| {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                if app.get_text_edit_open() {
+                    app.set_notice(if app.get_lang_en() {
+                        "Finish the current edit first".into()
+                    } else {
+                        "Termine d'abord l'édition en cours".into()
+                    });
+                    refresh();
+                    return;
+                }
+                let Some(field_id) = row_map.borrow()
+                    .get(index.max(0) as usize)
+                    .and_then(|row| row.field_id.clone()) else {
+                    return;
+                };
+                if field_id != "general.screenshot_folder" { return; }
+                {
+                    let pr = prefs.borrow();
+                    let Some(field) = pr.field(&field_id) else { return };
+                    if field.scope.is_out_of_scope() { return; }
+                    let pictures =
+                        pandia_neuf::screenshot::pictures_dir();
+                    if pandia_neuf::screenshot::is_default_screenshot_dir(
+                        field.as_text().unwrap_or(""),
+                        pictures.as_deref())
+                    {
+                        return;
+                    }
+                }
+                *editing_field.borrow_mut() = field_id;
+                text_from_settings.set(true);
+                app.invoke_text_edit_accepted("".into());
             });
         }
         {
@@ -22147,6 +22294,36 @@ mod tests {
         let rotation = prod.find("format!(\"Rotation :").unwrap();
         assert!(format < rotation,
                 "pivots avant rotation façon Nami");
+    }
+
+    #[test]
+    fn dossier_captures_nami() {
+        // Garde source : défaut Images, Ouvrir /
+        // Changer… / Utiliser Images branchés, reset
+        // par la même édition validée que Changer….
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for requis in [
+            "on_open_folder_clicked",
+            "on_reset_folder_clicked",
+            "is_default_screenshot_dir",
+            "pictures_dir()",
+        ] {
+            assert!(prod.contains(requis),
+                    "dossier captures absent : {requis}");
+        }
+        for requis in [
+            "callback open-folder-clicked(int);",
+            "callback reset-folder-clicked(int);",
+            "Utiliser Images",
+            "folder-actions",
+        ] {
+            assert!(ui.contains(requis),
+                    "UI captures absente : {requis}");
+        }
     }
 
     #[test]

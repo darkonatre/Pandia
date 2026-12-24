@@ -343,7 +343,7 @@ fn field_en(id: &str) -> Option<FieldEn> {
         ),
         "video.screenshot_format" => fen_choice(
             "Screenshot Format",
-            &["PNG", "JPEG"],
+            &["png", "jpg", "webp", "jxl"],
         ),
         "video.screenshot_quality" => fen("JPEG Quality"),
         "audio.max_volume" => fen("Maximum Volume"),

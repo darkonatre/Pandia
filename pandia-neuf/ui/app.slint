@@ -54,6 +54,15 @@ export struct PanelRow {
     // seulement sur ces lignes, libellé accessible
     // nommant le champ pour Narrator.
     browse: bool,
+    // Dossier des captures façon Nami : boutons Ouvrir
+    // et Utiliser Images autour de Changer…, seulement
+    // sur cette ligne ; reset grisé quand le défaut
+    // Images est déjà actif.
+    folder-actions: bool,
+    folder-reset-enabled: bool,
+    browse-text: string,
+    folder-open-label: string,
+    folder-reset-label: string,
     // Favori playlist : étoile pleine visible même hors
     // survol, étoile creuse au survol pour basculer.
     favorite: bool,
@@ -9428,6 +9437,8 @@ export component SettingsWindow inherits Window {
     callback page-clicked(int);
     callback row-clicked(int);
     callback browse-clicked(int);
+    callback open-folder-clicked(int);
+    callback reset-folder-clicked(int);
     callback open-default-apps();
     callback close-window();
     callback text-edit-accepted(string);
@@ -9801,6 +9812,51 @@ export component SettingsWindow inherits Window {
                                                         glyph-color: Palette.text-secondary;
                                                     }
                                                 }
+                                                if item.folder-actions: FocusScope {
+                                                    width: 72px;
+                                                    height: 32px;
+                                                    key-pressed(event) => {
+                                                        if (item.enabled
+                                                                && (event.text == Key.Return
+                                                                    || event.text == " ")) {
+                                                            root.open-folder-clicked(i);
+                                                            return accept;
+                                                        }
+                                                        return reject;
+                                                    }
+                                                    Rectangle {
+                                                        border-radius: 4px;
+                                                        background: open-folder-touch.has-hover
+                                                            ? Palette.veil-18 : Palette.veil-08;
+                                                        border-width: 1px;
+                                                        border-color: parent.has-focus
+                                                            ? Palette.accent : Palette.veil-18;
+                                                        animate background { duration: root.hover-dur; easing: ease-out; }
+                                                        Text {
+                                                            accessible-role: none;
+                                                            text: root.lang-en
+                                                                ? "Open" : "Ouvrir";
+                                                            font-size: 14px;
+                                                            color: Palette.text;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        open-folder-touch := TouchArea {
+                                                            accessible-role: button;
+                                                            accessible-label: item.folder-open-label;
+                                                            accessible-enabled: item.enabled;
+                                                            accessible-action-default => {
+                                                                if (item.enabled) {
+                                                                    self.clicked();
+                                                                }
+                                                            }
+                                                            enabled: item.enabled;
+                                                            clicked => {
+                                                                root.open-folder-clicked(i);
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                                 if item.browse: FocusScope {
                                                     width: 96px;
                                                     height: 32px;
@@ -9823,7 +9879,9 @@ export component SettingsWindow inherits Window {
                                                         animate background { duration: root.hover-dur; easing: ease-out; }
                                                         Text {
                                                             accessible-role: none;
-                                                            text: root.lang-en
+                                                            text: item.browse-text != ""
+                                                                ? item.browse-text
+                                                                : root.lang-en
                                                                 ? "Browse…" : "Parcourir…";
                                                             font-size: 14px;
                                                             color: Palette.text;
@@ -9846,10 +9904,65 @@ export component SettingsWindow inherits Window {
                                                         }
                                                     }
                                                 }
+                                                if item.folder-actions: FocusScope {
+                                                    width: 128px;
+                                                    height: 32px;
+                                                    key-pressed(event) => {
+                                                        if (item.enabled
+                                                                && item.folder-reset-enabled
+                                                                && (event.text == Key.Return
+                                                                    || event.text == " ")) {
+                                                            root.reset-folder-clicked(i);
+                                                            return accept;
+                                                        }
+                                                        return reject;
+                                                    }
+                                                    Rectangle {
+                                                        border-radius: 4px;
+                                                        background: reset-folder-touch.has-hover
+                                                            && item.folder-reset-enabled
+                                                            ? Palette.veil-18 : Palette.veil-08;
+                                                        border-width: 1px;
+                                                        border-color: parent.has-focus
+                                                            ? Palette.accent : Palette.veil-18;
+                                                        animate background { duration: root.hover-dur; easing: ease-out; }
+                                                        Text {
+                                                            accessible-role: none;
+                                                            text: root.lang-en
+                                                                ? "Use Pictures"
+                                                                : "Utiliser Images";
+                                                            font-size: 14px;
+                                                            color: item.folder-reset-enabled
+                                                                ? Palette.text
+                                                                : Palette.text-secondary;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        reset-folder-touch := TouchArea {
+                                                            accessible-role: button;
+                                                            accessible-label: item.folder-reset-label;
+                                                            accessible-enabled: item.enabled
+                                                                && item.folder-reset-enabled;
+                                                            accessible-action-default => {
+                                                                if (item.enabled
+                                                                        && item.folder-reset-enabled) {
+                                                                    self.clicked();
+                                                                }
+                                                            }
+                                                            enabled: item.enabled
+                                                                && item.folder-reset-enabled;
+                                                            clicked => {
+                                                                root.reset-folder-clicked(i);
+                                                            }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         settings-row-touch := TouchArea {
                                             width: item.kind == 9 ? 0px
+                                                : item.folder-actions
+                                                ? parent.width - 320px
                                                 : item.browse
                                                 ? parent.width - 104px
                                                 : parent.width;

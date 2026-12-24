@@ -21,14 +21,19 @@ use crate::trash::{capture_identity, verify_identity, FileIdentity};
 pub enum ScreenshotFormat {
     Png,
     Jpeg,
+    Webp,
+    Jxl,
 }
 
 impl ScreenshotFormat {
     pub fn from_choice(choice: usize) -> Self {
-        if choice == 1 {
-            ScreenshotFormat::Jpeg
-        } else {
-            ScreenshotFormat::Png
+        // Ordre des choix Réglages, valeurs Nami :
+        // png, jpg, webp, jxl.
+        match choice {
+            1 => ScreenshotFormat::Jpeg,
+            2 => ScreenshotFormat::Webp,
+            3 => ScreenshotFormat::Jxl,
+            _ => ScreenshotFormat::Png,
         }
     }
 
@@ -36,6 +41,8 @@ impl ScreenshotFormat {
         match self {
             ScreenshotFormat::Png => "png",
             ScreenshotFormat::Jpeg => "jpg",
+            ScreenshotFormat::Webp => "webp",
+            ScreenshotFormat::Jxl => "jxl",
         }
     }
 
@@ -49,6 +56,17 @@ impl ScreenshotFormat {
             }
             ScreenshotFormat::Jpeg => {
                 bytes.len() >= 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff
+            }
+            ScreenshotFormat::Webp => {
+                bytes.len() >= 12
+                    && &bytes[0..4] == b"RIFF"
+                    && &bytes[8..12] == b"WEBP"
+            }
+            ScreenshotFormat::Jxl => {
+                // Flux codé brut ou boîte signature JXL.
+                bytes.starts_with(&[0xff, 0x0a])
+                    || bytes.starts_with(
+                        b"\x00\x00\x00\x0cJXL \r\n\x87\n")
             }
         }
     }
@@ -112,19 +130,155 @@ pub fn sanitize_stem(title: &str) -> String {
     stem
 }
 
-/// Dossier de captures effectif : réglage explicite (relatif
-/// résolu depuis le dossier courant, comme libmpv), sinon
-/// dossier courant — le comportement historique de Pandia.
-pub fn screenshot_dir(setting: &str, current_dir: &Path) -> PathBuf {
+/// Dossier Images de l'utilisateur, défaut des captures
+/// façon Nami (règle n°1, valeur relevée seule) : dossier
+/// connu Windows `FOLDERID_Pictures` (redirections
+/// OneDrive comprises), repli profil `Pictures` si l'appel
+/// système échoue ; hors Windows, `~/Pictures`.
+pub fn pictures_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        if let Some(dir) = known_pictures_dir() {
+            return Some(dir);
+        }
+        let profile = std::env::var_os("USERPROFILE")?;
+        let profile = PathBuf::from(profile);
+        if profile.as_os_str().is_empty() {
+            return None;
+        }
+        Some(profile.join("Pictures"))
+    }
+    #[cfg(not(windows))]
+    {
+        let home = std::env::var_os("HOME")?;
+        let home = PathBuf::from(home);
+        if home.as_os_str().is_empty() {
+            return None;
+        }
+        Some(home.join("Pictures"))
+    }
+}
+
+#[cfg(windows)]
+fn known_pictures_dir() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    #[repr(C)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+    // FOLDERID_Pictures, identifiant public Windows.
+    const FOLDERID_PICTURES: Guid = Guid {
+        data1: 0x33E2_8130,
+        data2: 0x4E1E,
+        data3: 0x4676,
+        data4: [0x83, 0x5A, 0x98, 0x39, 0x5C, 0x3D, 0xBB, 0x3B],
+    };
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHGetKnownFolderPath(
+            rfid: *const Guid,
+            flags: u32,
+            token: *mut std::ffi::c_void,
+            path: *mut *mut u16,
+        ) -> i32;
+    }
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoTaskMemFree(mem: *mut std::ffi::c_void);
+    }
+    let mut raw: *mut u16 = std::ptr::null_mut();
+    // Sûr : GUID statique, pointeur de sortie valide,
+    // aucun jeton ; la chaîne rendue est copiée puis
+    // libérée par CoTaskMemFree dans tous les cas où
+    // elle est non nulle, succès ou échec.
+    let hr = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_PICTURES, 0, std::ptr::null_mut(), &mut raw)
+    };
+    if raw.is_null() {
+        return None;
+    }
+    let mut len = 0usize;
+    // Bornée : un chemin Windows réel reste très en
+    // dessous ; au-delà, on refuse plutôt que lire sans fin.
+    while len < 32_768 && unsafe { *raw.add(len) } != 0 {
+        len += 1;
+    }
+    let path = if hr >= 0 && len > 0 && len < 32_768 {
+        let wide = unsafe { std::slice::from_raw_parts(raw, len) };
+        Some(PathBuf::from(std::ffi::OsString::from_wide(wide)))
+    } else {
+        None
+    };
+    unsafe { CoTaskMemFree(raw.cast()) };
+    path.filter(|p| !p.as_os_str().is_empty())
+}
+
+/// Le réglage désigne-t-il le défaut Images ? Vide, ou
+/// chemin égal au dossier Images (séparateurs finaux et
+/// casse ignorés, comme la comparaison Windows de la
+/// référence) : le bouton « Utiliser Images » est alors
+/// grisé, jamais un geste sans effet.
+pub fn is_default_screenshot_dir(
+    setting: &str,
+    pictures: Option<&Path>,
+) -> bool {
     let setting = setting.trim();
     if setting.is_empty() {
-        return current_dir.to_path_buf();
+        return true;
+    }
+    let Some(pictures) = pictures else {
+        return false;
+    };
+    let norm = |text: &str| {
+        text.trim()
+            .trim_end_matches(['\\', '/'])
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    norm(setting) == norm(&pictures.to_string_lossy())
+}
+
+/// Dossier de captures effectif façon Nami : réglage
+/// explicite (relatif résolu depuis le dossier courant,
+/// comme libmpv), sinon dossier Images, sinon dossier
+/// courant seulement si Images est introuvable.
+pub fn screenshot_dir(
+    setting: &str,
+    pictures: Option<&Path>,
+    current_dir: &Path,
+) -> PathBuf {
+    let setting = setting.trim();
+    if setting.is_empty() {
+        return pictures
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| current_dir.to_path_buf());
     }
     let path = PathBuf::from(setting);
     if path.is_absolute() {
         path
     } else {
         current_dir.join(path)
+    }
+}
+
+/// Valeur `screenshot-directory` pour libmpv : même
+/// défaut Images que la capture Pandia, pour que la
+/// commande native et le geste Pandia écrivent au même
+/// endroit ; réglage explicite inchangé.
+pub fn screenshot_directory_property(
+    setting: &str,
+    pictures: Option<&Path>,
+) -> String {
+    let setting = setting.trim();
+    if setting.is_empty() {
+        pictures
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    } else {
+        setting.to_string()
     }
 }
 
@@ -303,7 +457,7 @@ fn finish_screenshot(
     format: ScreenshotFormat,
     reserved: &FileIdentity,
 ) -> Result<FileIdentity, String> {
-    let mut head = [0u8; 8];
+    let mut head = [0u8; 16];
     let read = std::fs::File::open(path)
         .and_then(|mut f| f.read(&mut head))
         .map_err(|e| format!("Capture illisible : {e}"))?;
@@ -452,17 +606,65 @@ mod tests {
     }
 
     #[test]
+    fn formats_captures_nami() {
+        assert_eq!(ScreenshotFormat::from_choice(0).extension(), "png");
+        assert_eq!(ScreenshotFormat::from_choice(1).extension(), "jpg");
+        assert_eq!(ScreenshotFormat::from_choice(2).extension(), "webp");
+        assert_eq!(ScreenshotFormat::from_choice(3).extension(), "jxl");
+        assert_eq!(ScreenshotFormat::from_choice(9).extension(), "png");
+        assert!(ScreenshotFormat::Webp
+            .header_matches(b"RIFF\x24\x00\x00\x00WEBPVP8 "));
+        assert!(!ScreenshotFormat::Webp
+            .header_matches(b"RIFF\x24\x00\x00\x00WAVEfmt "));
+        assert!(ScreenshotFormat::Jxl
+            .header_matches(&[0xff, 0x0a, 0x00]));
+        assert!(ScreenshotFormat::Jxl.header_matches(
+            b"\x00\x00\x00\x0cJXL \r\n\x87\n\x00"));
+        assert!(!ScreenshotFormat::Jxl
+            .header_matches(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[test]
     fn dossier_relatif_resolu_depuis_courant() {
         let cwd = Path::new("/films");
-        assert_eq!(screenshot_dir("", cwd), PathBuf::from("/films"));
+        let pictures = Path::new("/home/u/Pictures");
+        // Défaut Nami : vide = Images, jamais le dossier
+        // courant quand Images existe.
         assert_eq!(
-            screenshot_dir("captures", cwd),
+            screenshot_dir("", Some(pictures), cwd),
+            PathBuf::from("/home/u/Pictures")
+        );
+        assert_eq!(
+            screenshot_dir("  ", None, cwd),
+            PathBuf::from("/films")
+        );
+        assert_eq!(
+            screenshot_dir("captures", Some(pictures), cwd),
             PathBuf::from("/films/captures")
         );
         assert_eq!(
-            screenshot_dir("/ailleurs", cwd),
+            screenshot_dir("/ailleurs", Some(pictures), cwd),
             PathBuf::from("/ailleurs")
         );
+        assert!(is_default_screenshot_dir("", Some(pictures)));
+        assert!(is_default_screenshot_dir(
+            "/home/u/pictures/",
+            Some(pictures)
+        ));
+        assert!(!is_default_screenshot_dir(
+            "/ailleurs",
+            Some(pictures)
+        ));
+        assert!(!is_default_screenshot_dir("/ailleurs", None));
+        assert_eq!(
+            screenshot_directory_property("", Some(pictures)),
+            "/home/u/Pictures"
+        );
+        assert_eq!(
+            screenshot_directory_property(" D:/caps ", Some(pictures)),
+            "D:/caps"
+        );
+        assert_eq!(screenshot_directory_property("", None), "");
     }
 
     #[test]

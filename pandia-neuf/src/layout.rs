@@ -3702,14 +3702,14 @@ mod tests {
             assert!(!ui.contains(ancien),
                 "ancien glyphe OSC anguleux revenu : {ancien}");
         }
-        // Catégories Réglages : onze glyphes dessinés
+        // Catégories Réglages : sept glyphes dessinés
         // maison arrondis, aucun symbole texte dépendant
         // de la police, sélection et Narrator inchangés.
         for requis in [
             "icon-kind: int,",
             "commands: category.icon-kind == 1",
             "category.icon-kind == 8",
-            "category.icon-kind == 10",
+            "category.icon-kind == 9",
             "stroke-line-cap: round;",
             "stroke-line-join: round;",
             "accessible-label: category.accessible-label;",
@@ -3721,6 +3721,8 @@ mod tests {
             "symbole texte de catégorie revenu");
         assert!(main.contains("category_icon_kind(page.id)"),
             "branchement glyphes catégories absent");
+        assert!(!ui.contains("category.icon-kind == 10"),
+            "glyphe catégorie purgée revenu");
         assert!(!main.contains("const ICONS: [&str; 11]"),
             "anciens symboles texte de catégories revenus");
         // Petits glyphes d'action : un seul composant

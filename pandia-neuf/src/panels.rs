@@ -10,9 +10,9 @@
 //! 2. [`Chapters`] — chapitre courant / suivant / précédent à une position.
 //! 3. [`QuickSettings`] — réglages rapides (Mise en page, Vidéo, Audio,
 //!    Sous-titres) convertibles en propriétés mpv.
-//! 4. [`Preferences`] — les 11 pages de réglages façon IINA, champs typés,
-//!    avec un périmètre honnête : réseau et modules (plugins) sont marqués
-//!    hors périmètre du lecteur. [`Preferences::mpv_properties`] convertit
+//! 4. [`Preferences`] — les 7 catégories de réglages façon Nami, champs
+//!    typés, avec un périmètre honnête : la vidéo en ligne (yt-dlp) est
+//!    marquée hors périmètre du lecteur. [`Preferences::mpv_properties`] convertit
 //!    tous les champs dans le périmètre qui ont un équivalent mpv réel ;
 //!    les autres (interface, contrôles, raccourcis, entretien…) restent
 //!    gérés par l'application et ne produisent aucune propriété.
@@ -2492,14 +2492,14 @@ fn fmt_number(value: f64) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// 4. Réglages : 11 pages façon IINA
+// 4. Réglages : 7 catégories façon Nami
 // ---------------------------------------------------------------------------
 
 /// Périmètre produit d'un champ ou d'une page.
 ///
-/// Le lecteur Pandia lit des fichiers locaux : ce qui suppose un réseau ou
-/// un système de plugins est affiché pour ressembler à IINA, mais marqué
-/// honnêtement hors périmètre plutôt que promis.
+/// Le lecteur Pandia lit des fichiers locaux : la vidéo en ligne est
+/// affichée comme chez Nami, mais marquée honnêtement hors périmètre
+/// plutôt que promise.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     InScope,
@@ -2700,14 +2700,15 @@ impl SettingsPage {
     }
 }
 
-/// Les 11 pages de réglages, dans l'ordre d'IINA :
-/// Général, Interface, Vidéo, Audio, Sous-titres, Réseau, Contrôles,
-/// Raccourcis, Avancé, Modules, Utilitaires.
+/// Les 7 catégories de réglages, dans l'ordre de Nami :
+/// Général, Interface, Sous-titres, Captures, Vidéo en ligne (yt-dlp),
+/// Intégration Windows, Configuration mpv.
 ///
-/// Les valeurs par défaut sont « façon IINA » (inspirées de ses défauts,
-/// adaptées à Pandia quand le projet a déjà tranché, ex. volume max 130).
-/// Les pages Réseau et Modules, ainsi que leurs champs, sont hors
-/// périmètre : le lecteur lit des fichiers locaux, sans plugins.
+/// Les valeurs par défaut gardent les choix Pandia déjà tranchés
+/// (ex. volume max 130) et les identifiants de champs historiques,
+/// donc les valeurs stockées survivent au regroupement. La catégorie
+/// Vidéo en ligne et ses champs sont hors périmètre : le lecteur lit
+/// des fichiers locaux.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
     pub pages: Vec<SettingsPage>,
@@ -2740,8 +2741,6 @@ pub struct Preferences {
 
 const OUT_NETWORK: Scope =
     Scope::OutOfScope("lecture réseau non incluse : Pandia lit des fichiers locaux");
-const OUT_PLUGINS: Scope =
-    Scope::OutOfScope("système de plugins non inclus dans le lecteur");
 
 fn bool_field(id: &'static str, label: &'static str, default: bool) -> SettingField {
     SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default), Scope::InScope)
@@ -2819,6 +2818,17 @@ impl Default for Preferences {
 impl Preferences {
     pub fn new() -> Self {
         let pages = vec![
+        // Sept catégories façon Nami (règle n°1,
+        // valeurs et listes relevées seules) :
+        // Général, Interface, Sous-titres, Captures,
+        // Vidéo en ligne (yt-dlp), Intégration
+        // Windows, Configuration mpv. Les anciennes
+        // pages Vidéo/Audio/Contrôles/Raccourcis/
+        // Avancé/Utilitaires sont fondues dedans,
+        // identifiants de champs inchangés donc
+        // valeurs stockées intactes. La page Modules
+        // (plugins, absents de Nami, champs hors
+        // périmètre sans aucun effet) est purgée.
             page("general", "Général", vec![
                 section("Lecture", vec![
                     bool_field("general.resume_playback", "Reprendre la lecture où elle s'était arrêtée", true),
@@ -2883,7 +2893,6 @@ impl Preferences {
                         "Enregistrer l'historique de lecture",
                         true
                     ),
-                    text_field("general.screenshot_folder", "Dossier des captures d'écran", ""),
                     choice_field("general.language", "Langue", &["Système", "Français", "English"], 0),
                 ]),
                 section("Mises à jour", vec![
@@ -2925,6 +2934,17 @@ impl Preferences {
                         "Version de mise à jour ignorée",
                         ""
                     ),
+                ]),
+                section("Souris", vec![
+                    choice_field("controls.click_action", "Clic simple", &["Lecture / Pause", "Plein écran", "Ne rien faire"], 0),
+                    choice_field("controls.double_click_action", "Double-clic", &["Plein écran", "Lecture / Pause", "Ne rien faire"], 0),
+                    choice_field("controls.scroll_action", "Molette", &["Volume", "Recherche dans la vidéo", "Ne rien faire"], 0),
+                    number_field("controls.scroll_sensitivity", "Sensibilité de la molette", 1.0, 0.1, 5.0, 0.1, "×"),
+                ]),
+                section("Recherche", vec![
+                    number_field("controls.seek_forward", "Avance rapide", 10.0, 1.0, 120.0, 1.0, "s"),
+                    number_field("controls.seek_backward", "Retour rapide", 10.0, 1.0, 120.0, 1.0, "s"),
+                    bool_field("controls.gestures", "Gestes du pavé tactile", true),
                 ]),
             ]),
             page("interface", "Interface", vec![
@@ -3083,8 +3103,6 @@ impl Preferences {
                     // sans écraser la valeur.
                     number_field("interface.music_playlist_height", "Hauteur playlist musique", 300.0, 200.0, 2000.0, 10.0, "px"),
                 ]),
-            ]),
-            page("video", "Vidéo", vec![
                 section("Décodage", vec![
                     choice_field("video.hardware_decoding", "Décodage matériel", &["Automatique", "Activé", "Désactivé"], 0),
                     bool_field("video.deinterlace", "Désentrelacement", false),
@@ -3093,12 +3111,6 @@ impl Preferences {
                     choice_field("video.default_aspect", "Format d'image", &["Automatique", "16:9", "16:10", "4:3", "3:2", "21:9", "2,35:1", "1:1"], 0),
                     choice_field("video.default_rotation", "Rotation", &["0°", "90°", "180°", "270°"], 0),
                 ]),
-                section("Captures", vec![
-                    choice_field("video.screenshot_format", "Format des captures", &["png", "jpg", "webp", "jxl"], 0),
-                    number_field("video.screenshot_quality", "Qualité JPEG", 90.0, 1.0, 100.0, 1.0, "%"),
-                ]),
-            ]),
-            page("audio", "Audio", vec![
                 section("Volume", vec![
                     number_field("audio.max_volume", "Volume maximal", 130.0, 50.0, 200.0, 5.0, "%"),
                     bool_field("audio.normalize", "Normalisation du volume", false),
@@ -3128,35 +3140,47 @@ impl Preferences {
                     number_field("subtitles.default_delay", "Délai par défaut", 0.0, DELAY_MIN_SECS, DELAY_MAX_SECS, 0.1, "s"),
                 ]),
             ]),
-            SettingsPage {
-                id: "network",
-                title: "Réseau",
-                scope: OUT_NETWORK,
-                sections: vec![
-                    section("Lecture réseau", vec![
-                        out_of_scope(bool_field("network.youtube_dl", "Prise en charge des sites vidéo (yt-dlp)", false), OUT_NETWORK),
-                        out_of_scope(number_field("network.cache_size", "Cache réseau", 64.0, 0.0, 1024.0, 16.0, "Mio"), OUT_NETWORK),
-                    ]),
-                    section("Proxy", vec![
-                        out_of_scope(text_field("network.proxy_host", "Serveur proxy HTTP", ""), OUT_NETWORK),
-                        out_of_scope(number_field("network.proxy_port", "Port du proxy", 8080.0, 0.0, 65535.0, 1.0, ""), OUT_NETWORK),
-                    ]),
-                ],
-            },
-            page("controls", "Contrôles", vec![
-                section("Souris", vec![
-                    choice_field("controls.click_action", "Clic simple", &["Lecture / Pause", "Plein écran", "Ne rien faire"], 0),
-                    choice_field("controls.double_click_action", "Double-clic", &["Plein écran", "Lecture / Pause", "Ne rien faire"], 0),
-                    choice_field("controls.scroll_action", "Molette", &["Volume", "Recherche dans la vidéo", "Ne rien faire"], 0),
-                    number_field("controls.scroll_sensitivity", "Sensibilité de la molette", 1.0, 0.1, 5.0, 0.1, "×"),
-                ]),
-                section("Recherche", vec![
-                    number_field("controls.seek_forward", "Avance rapide", 10.0, 1.0, 120.0, 1.0, "s"),
-                    number_field("controls.seek_backward", "Retour rapide", 10.0, 1.0, 120.0, 1.0, "s"),
-                    bool_field("controls.gestures", "Gestes du pavé tactile", true),
+            page("screenshots", "Captures", vec![
+                section("Captures", vec![
+                    text_field("general.screenshot_folder", "Dossier des captures d'écran", ""),
+                    choice_field("video.screenshot_format", "Format des captures", &["png", "jpg", "webp", "jxl"], 0),
+                    number_field("video.screenshot_quality", "Qualité JPEG", 90.0, 1.0, 100.0, 1.0, "%"),
                 ]),
             ]),
-            page("shortcuts", "Raccourcis", vec![
+            SettingsPage {
+                id: "network",
+                title: "Vidéo en ligne (yt-dlp)",
+                scope: OUT_NETWORK,
+                sections: vec![
+                section("Lecture réseau", vec![
+                    out_of_scope(bool_field("network.youtube_dl", "Prise en charge des sites vidéo (yt-dlp)", false), OUT_NETWORK),
+                    out_of_scope(number_field("network.cache_size", "Cache réseau", 64.0, 0.0, 1024.0, 16.0, "Mio"), OUT_NETWORK),
+                ]),
+                section("Proxy", vec![
+                    out_of_scope(text_field("network.proxy_host", "Serveur proxy HTTP", ""), OUT_NETWORK),
+                    out_of_scope(number_field("network.proxy_port", "Port du proxy", 8080.0, 0.0, 65535.0, 1.0, ""), OUT_NETWORK),
+                ]),
+                ],
+            },
+            page("windows", "Intégration Windows", vec![
+                section("Entretien", vec![
+                    bool_field("utilities.clear_cache_on_start", "Vider le cache au démarrage", false),
+                    number_field("utilities.keep_logs_days", "Conserver les journaux", 7.0, 0.0, 365.0, 1.0, "jours"),
+                ]),
+                section("Bibliothèque", vec![
+                    bool_field("utilities.verify_library_on_start", "Vérifier la bibliothèque au démarrage", true),
+                    text_field("utilities.export_folder", "Dossier d'export", ""),
+                ]),
+            ]),
+            page("mpv", "Configuration mpv", vec![
+                section("Moteur de lecture", vec![
+                    text_field("advanced.mpv_options", "Options mpv supplémentaires", ""),
+                    number_field("advanced.memory_cache", "Cache mémoire", 150.0, 0.0, 4096.0, 32.0, "Mio"),
+                ]),
+                section("Journaux", vec![
+                    bool_field("advanced.logging", "Activer les journaux", false),
+                    choice_field("advanced.log_level", "Niveau de journal", &["Erreurs", "Avertissements", "Informations", "Débogage"], 2),
+                ]),
                 section("Profil", vec![
                     choice_field("shortcuts.profile", "Profil de raccourcis", &["Façon IINA", "Façon mpv", "Personnalisé"], 0),
                 ]),
@@ -3171,38 +3195,6 @@ impl Preferences {
                 section("Audio et image", vec![
                     text_field("shortcuts.mute", "Couper le son", "M"),
                     text_field("shortcuts.screenshot", "Capture d'écran", "S"),
-                ]),
-            ]),
-            page("advanced", "Avancé", vec![
-                section("Moteur de lecture", vec![
-                    text_field("advanced.mpv_options", "Options mpv supplémentaires", ""),
-                    number_field("advanced.memory_cache", "Cache mémoire", 150.0, 0.0, 4096.0, 32.0, "Mio"),
-                ]),
-                section("Journaux", vec![
-                    bool_field("advanced.logging", "Activer les journaux", false),
-                    choice_field("advanced.log_level", "Niveau de journal", &["Erreurs", "Avertissements", "Informations", "Débogage"], 2),
-                ]),
-            ]),
-            SettingsPage {
-                id: "modules",
-                title: "Modules",
-                scope: OUT_PLUGINS,
-                sections: vec![
-                    section("Plugins", vec![
-                        out_of_scope(bool_field("modules.plugins_enabled", "Activer les plugins", false), OUT_PLUGINS),
-                        out_of_scope(text_field("modules.plugins_folder", "Dossier des plugins", ""), OUT_PLUGINS),
-                        out_of_scope(bool_field("modules.check_plugin_updates", "Vérifier les mises à jour des plugins", false), OUT_PLUGINS),
-                    ]),
-                ],
-            },
-            page("utilities", "Utilitaires", vec![
-                section("Entretien", vec![
-                    bool_field("utilities.clear_cache_on_start", "Vider le cache au démarrage", false),
-                    number_field("utilities.keep_logs_days", "Conserver les journaux", 7.0, 0.0, 365.0, 1.0, "jours"),
-                ]),
-                section("Bibliothèque", vec![
-                    bool_field("utilities.verify_library_on_start", "Vérifier la bibliothèque au démarrage", true),
-                    text_field("utilities.export_folder", "Dossier d'export", ""),
                 ]),
             ]),
         ];
@@ -5577,18 +5569,43 @@ mod tests {
         assert_eq!(zoom_percent(f64::NAN), 100);
     }
 
-    // -- Réglages : 11 pages -----------------------------------------------------
+    // -- Réglages : 7 catégories façon Nami ---------------------------------------
 
     #[test]
-    fn onze_pages_dans_lordre_iina() {
+    fn sept_categories_dans_lordre_nami() {
         let prefs = Preferences::new();
         assert_eq!(
             prefs.page_titles(),
             [
-                "Général", "Interface", "Vidéo", "Audio", "Sous-titres", "Réseau",
-                "Contrôles", "Raccourcis", "Avancé", "Modules", "Utilitaires",
+                "Général", "Interface", "Sous-titres", "Captures",
+                "Vidéo en ligne (yt-dlp)", "Intégration Windows",
+                "Configuration mpv",
             ]
         );
+        // Captures unique façon Nami : dossier, format
+        // et qualité sur la même page, nulle part
+        // ailleurs ; aucun champ vivant perdu dans le
+        // regroupement (identifiants historiques).
+        let captures = prefs.page("screenshots").unwrap();
+        let capture_ids: Vec<_> =
+            captures.fields().map(|f| f.id).collect();
+        assert_eq!(capture_ids, [
+            "general.screenshot_folder",
+            "video.screenshot_format",
+            "video.screenshot_quality",
+        ]);
+        for id in [
+            "video.hardware_decoding", "audio.max_volume",
+            "controls.click_action", "shortcuts.profile",
+            "advanced.mpv_options", "utilities.export_folder",
+        ] {
+            assert!(prefs.field(id).is_some(), "{id} perdu");
+        }
+        // Plugins absents de Nami : page et champs
+        // purgés, aucun identifiant modules.* restant.
+        assert!(prefs.page("modules").is_none());
+        assert!(prefs.pages.iter().flat_map(|p| p.fields())
+            .all(|f| !f.id.starts_with("modules.")));
         for page in &prefs.pages {
             assert!(!page.sections.is_empty(), "page {} sans section", page.title);
             assert!(page.field_count() > 0, "page {} sans champ", page.title);
@@ -5635,9 +5652,9 @@ mod tests {
     }
 
     #[test]
-    fn reseau_et_modules_hors_perimetre() {
+    fn video_en_ligne_hors_perimetre() {
         let prefs = Preferences::new();
-        for page_id in ["network", "modules"] {
+        for page_id in ["network"] {
             let page = prefs.page(page_id).expect("page présente");
             assert!(page.scope.is_out_of_scope(), "{page_id}");
             assert!(page.scope.reason().is_some(), "{page_id} doit dire pourquoi");
@@ -5647,7 +5664,7 @@ mod tests {
         }
         // Les autres pages sont dans le périmètre du lecteur.
         for page in &prefs.pages {
-            if page.id != "network" && page.id != "modules" {
+            if page.id != "network" {
                 assert_eq!(page.scope, Scope::InScope, "{}", page.id);
                 assert!(page.fields().all(|f| f.scope == Scope::InScope), "{}", page.id);
             }
@@ -5699,7 +5716,6 @@ mod tests {
             Some("Lecture / Pause")
         );
         assert_eq!(prefs.field("shortcuts.play_pause").unwrap().as_text(), Some("Espace"));
-        assert_eq!(prefs.field("modules.plugins_enabled").unwrap().as_bool(), Some(false));
         assert!(prefs.field("inexistant").is_none());
     }
 
@@ -6152,12 +6168,10 @@ mod tests {
     fn prefs_mpv_hors_perimetre_et_app_sans_effet() {
         let defaults = Preferences::new().mpv_properties();
         let mut prefs = Preferences::new();
-        // Hors périmètre : réseau et modules ne doivent rien émettre.
+        // Hors périmètre : la vidéo en ligne ne doit rien émettre.
         prefs.field_mut("network.youtube_dl").unwrap().set_bool(true);
         prefs.field_mut("network.cache_size").unwrap().set_number(512.0);
         prefs.field_mut("network.proxy_host").unwrap().set_text("proxy.exemple");
-        prefs.field_mut("modules.plugins_enabled").unwrap().set_bool(true);
-        prefs.field_mut("modules.plugins_folder").unwrap().set_text("D:\\plugins");
         // Champs d'application sans équivalent mpv.
         prefs.field_mut("general.resume_playback").unwrap().set_bool(false);
         prefs.field_mut("general.language").unwrap().set_choice(1);

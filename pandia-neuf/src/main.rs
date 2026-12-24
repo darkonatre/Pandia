@@ -11782,8 +11782,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         let title =
                             pandia_neuf::settings_window::page_title_lang(
                                 page.id, page.title, en).to_string();
+                        // Bouton applications par défaut
+                        // façon Nami : page Intégration
+                        // Windows seulement, plus Général.
                         (categories, display, rows, title,
-                         selected, selected == 0)
+                         selected, page.id == "windows")
                     };
                     *settings_row_map.borrow_mut() = display;
                     settings_page.set(selected);
@@ -17475,11 +17478,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "pandia.preferences" => {
                         open_settings_window(0);
                     }
-                    // Raccourcis clavier façon Nami : page
-                    // Raccourcis des Réglages (index 7,
-                    // panels.rs), même fenêtre séparée.
+                    // Raccourcis clavier façon Nami :
+                    // catégorie Configuration mpv des
+                    // Réglages, même fenêtre séparée.
                     "pandia.raccourcis" => {
-                        open_settings_window(7);
+                        open_settings_window(
+                            pandia_neuf::settings_window::SETTINGS_PAGE_MPV);
                     }
                     // Réglages rapides façon Nami : même
                     // bascule que l'outil OSC « quick ».
@@ -19572,10 +19576,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "music-mode" => app.invoke_tool_clicked("music".into()),
                 "history" => open_history_window(),
                 "settings" => open_settings_window(0),
-                // Maj+Ctrl+K/S/P façon Nami : page
-                // Raccourcis, bascules réglages rapides
-                // et playlist (mêmes outils que l'OSC).
-                "shortcuts" => open_settings_window(7),
+                // Maj+Ctrl+K/S/P façon Nami :
+                // Configuration mpv, bascules réglages
+                // rapides et playlist (mêmes outils).
+                "shortcuts" => open_settings_window(
+                    pandia_neuf::settings_window::SETTINGS_PAGE_MPV),
                 "quick-settings" => app.invoke_tool_clicked("quick".into()),
                 "playlist-toggle" => app.invoke_tool_clicked("playlist".into()),
                 "playlist" => { open_panel(&app, 1, 0); refresh(); }

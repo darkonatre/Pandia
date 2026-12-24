@@ -22,6 +22,12 @@ pub const SETTINGS_WINDOW_H: f32 = 640.0;
 pub const SETTINGS_WINDOW_MIN_W: f32 = 720.0;
 pub const SETTINGS_WINDOW_MIN_H: f32 = 480.0;
 
+/// Index de la catégorie Configuration mpv (7e des
+/// sept catégories façon Nami), où vivent aussi les
+/// champs raccourcis : Maj+Ctrl+K et l'entrée menu
+/// ouvrent les Réglages directement dessus.
+pub const SETTINGS_PAGE_MPV: usize = 6;
+
 /// Une ligne affichée dans la fenêtre Réglages : en-tête
 /// de section (`field_id` absent) ou champ réel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,8 +94,8 @@ pub fn check_updates_now_label(lang_en: bool) -> &'static str {
 }
 
 pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
-    "general.screenshot_folder",
     "general.update_folder",
+    "general.screenshot_folder",
 ];
 
 /// Glyphe dessiné de chaque catégorie Réglages, par
@@ -100,15 +106,11 @@ pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
 pub fn category_icon_kind(page_id: &str) -> i32 {
     match page_id {
         "interface" => 1,
-        "video" => 2,
-        "audio" => 3,
+        "screenshots" => 2,
         "subtitles" => 4,
-        "controls" => 5,
-        "shortcuts" => 6,
-        "advanced" => 7,
-        "utilities" => 8,
+        "mpv" => 7,
+        "windows" => 8,
         "network" => 9,
-        "modules" => 10,
         _ => 0,
     }
 }
@@ -129,15 +131,11 @@ pub fn page_title_lang<'a>(
     match page_id {
         "general" => "General",
         "interface" => "Interface",
-        "video" => "Video",
-        "audio" => "Audio",
         "subtitles" => "Subtitles",
-        "network" => "Network",
-        "controls" => "Controls",
-        "shortcuts" => "Key Bindings",
-        "advanced" => "Advanced",
-        "modules" => "Plugins",
-        "utilities" => "Utilities",
+        "screenshots" => "Screenshots",
+        "network" => "Online video (yt-dlp)",
+        "windows" => "Windows integration",
+        "mpv" => "mpv configuration",
         _ => fr_title,
     }
 }
@@ -178,7 +176,6 @@ pub fn section_title_lang(fr_title: &str, lang_en: bool) -> &str {
         "Audio et image" => "Audio and Screenshot",
         "Moteur de lecture" => "Playback Engine",
         "Journaux" => "Logs",
-        "Plugins" => "Plugins",
         "Entretien" => "Maintenance",
         "Bibliothèque" => "Library",
         _ => fr_title,
@@ -402,9 +399,6 @@ fn field_en(id: &str) -> Option<FieldEn> {
             "Log Level",
             &["Errors", "Warnings", "Info", "Debug"],
         ),
-        "modules.plugins_enabled" => fen("Enable Plugins"),
-        "modules.plugins_folder" => fen("Plugins Folder"),
-        "modules.check_plugin_updates" => fen("Check for Plugin Updates"),
         "utilities.clear_cache_on_start" => fen("Clear Cache on Launch"),
         "utilities.keep_logs_days" => fen("Keep Logs"),
         "utilities.verify_library_on_start" => fen("Verify Library on Launch"),
@@ -450,9 +444,8 @@ pub fn field_choice_label_lang<'a>(
     )
 }
 
-/// Raison hors périmètre dans la langue de l'interface,
-/// par famille de page : réseau ou plugins, les deux
-/// seules raisons du modèle.
+/// Raison hors périmètre dans la langue de l'interface :
+/// la vidéo en ligne est la seule raison du modèle.
 pub fn scope_reason_lang<'a>(
     field: &'a crate::panels::SettingField,
     lang_en: bool,
@@ -463,8 +456,6 @@ pub fn scope_reason_lang<'a>(
     }
     Some(if field.id.starts_with("network.") {
         "network playback not included: Pandia plays local files"
-    } else if field.id.starts_with("modules.") {
-        "plugin system not included in the player"
     } else {
         fr
     })
@@ -745,7 +736,10 @@ mod tests {
         let kinds: Vec<i32> = prefs.pages.iter()
             .map(|page| category_icon_kind(page.id))
             .collect();
-        assert_eq!(kinds, [0, 1, 2, 3, 4, 9, 5, 6, 7, 10, 8]);
+        assert_eq!(kinds, [0, 1, 4, 2, 9, 8, 7]);
+        assert_eq!(prefs.pages[SETTINGS_PAGE_MPV].id, "mpv");
+        assert!(prefs.pages[SETTINGS_PAGE_MPV]
+            .find_field("shortcuts.profile").is_some());
         assert_eq!(category_icon_kind("page-future"), 0);
         assert_eq!(category_icon_kind(""), 0);
     }
@@ -759,10 +753,9 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "General", "Interface", "Video", "Audio",
-                "Subtitles", "Network", "Controls",
-                "Key Bindings", "Advanced", "Plugins",
-                "Utilities",
+                "General", "Interface", "Subtitles",
+                "Screenshots", "Online video (yt-dlp)",
+                "Windows integration", "mpv configuration",
             ]
         );
         // Français strictement inchangé, page inconnue
@@ -777,13 +770,13 @@ mod tests {
         // Chaque section du modèle a sa traduction :
         // aucun en-tête français ne fuit en anglais,
         // sauf les titres identiques dans les deux
-        // langues (Volume, Proxy, Plugins).
+        // langues (Volume, Proxy).
         for page in &prefs.pages {
             for section in &page.sections {
                 let en = section_title_lang(section.title, true);
                 assert!(
                     en != section.title
-                        || ["Volume", "Proxy", "Plugins"]
+                        || ["Volume", "Proxy"]
                             .contains(&section.title),
                     "section sans traduction : {}",
                     section.title
@@ -975,7 +968,7 @@ mod tests {
         );
         // Page hors limites : dernière page, jamais panic.
         let rows = settings_display_rows(&prefs, 999);
-        assert!(rows.iter().all(|row| row.page_index == 10));
+        assert!(rows.iter().all(|row| row.page_index == 6));
     }
 
 
@@ -1036,7 +1029,6 @@ mod tests {
         // compris les autres dossiers du modèle.
         for id in [
             "utilities.export_folder",
-            "modules.plugins_folder",
             "general.ignored_update_version",
             "subtitles.font",
             "network.proxy_host",

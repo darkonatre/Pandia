@@ -811,7 +811,7 @@ mod tests {
     #[test]
     fn defauts_alignes_sur_les_champs_reglages() {
         // Les 8 ids/défauts doivent exister tels quels dans
-        // la page Raccourcis des Réglages, sinon un champ
+        // la catégorie Configuration mpv des Réglages, sinon
         // affiché resterait sans effet (le trou d'origine).
         let prefs = crate::panels::Preferences::default();
         for (id, defaut) in DEFAULTS {

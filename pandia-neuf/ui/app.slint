@@ -276,23 +276,23 @@ export global Palette {
     out property <color> glass-border: high-contrast ? hc-window-text : light ? #1c1c1e24 : #ffffff24;
     out property <color> glass-specular-top: high-contrast ? transparent : light ? #ffffff8c : #ffffff38;
     out property <color> glass-specular-bottom: high-contrast ? transparent : light ? #ffffff26 : #ffffff0f;
-    // Échelle typographique stricte (refonte 24 déc.) :
-    // texte 20/16/14/13/12/11/9, compact = un cran sous
-    // (13/12/11/10/9/8), titres display 28/22, monogrammes
-    // décoratifs 72/44. Aucune autre taille littérale :
-    // garde source theme::echelle_typographique_stricte.
-    // Segoe UI Variable partout, graisses 400/600/700
-    // seulement (pas de 500 : rendu Segoe variable
-    // incohérent aux petites tailles, semibold = 600).
-    // Exception documentée : OSD et mini-lecteur musique
-    // multiplient par root.k (k = 1 hors musique).
+    // Typographie Windows 11 Fluent / WinUI 3 (24 déc.) :
+    // Body 14, Caption plancher 12, sous-titres 14
+    // Semibold, titres panneaux/modales 16–20, accueil
+    // 28. Compact = Body 13, Caption toujours 12.
+    // Exceptions 9–10 : graduations égaliseur et
+    // monogrammes décoratifs seulement. Aucune autre
+    // taille littérale : garde theme::echelle_typographique_stricte.
+    // Segoe UI Variable partout, graisses 400/600/700.
+    // OSD et mini-lecteur musique multiplient par root.k
+    // (k = 1 hors musique).
     out property <length> font-display: 28px;
     out property <length> font-title: 20px;
-    out property <length> font-subtitle: 16px;
-    out property <length> font-panel-title: 14px;
-    out property <length> font-body: 13px;
-    out property <length> font-row: 12px;
-    out property <length> font-small: 11px;
+    out property <length> font-subtitle: 14px;
+    out property <length> font-panel-title: 18px;
+    out property <length> font-body: 14px;
+    out property <length> font-row: 14px;
+    out property <length> font-small: 12px;
     out property <length> font-micro: 9px;
 }
 
@@ -397,7 +397,7 @@ component GlassBevel inherits Rectangle {
 component DrawnGlyph inherits Rectangle {
     in property <int> kind: 0;
     in property <color> glyph-color: Palette.text;
-    in property <length> glyph-size: 12px;
+    in property <length> glyph-size: 11px;
     in property <length> glyph-stroke: 1.5px;
     accessible-role: none;
     background: transparent;
@@ -497,7 +497,7 @@ component MenuPanel inherits Rectangle {
     // non gonflés par k (zoom Windows déjà appliqué).
     // Mêmes nombres que layout::chrome_density.
     in property <bool> compact: false;
-    property <length> row-h: root.compact ? 22px : 24px;
+    property <length> row-h: root.compact ? 24px : 28px;
     in property <duration> controls-dur: 200ms;
     in property <length> panel-max-height: 600px;
     callback hovered(int);
@@ -589,7 +589,7 @@ component MenuPanel inherits Rectangle {
                             - (item.shortcut != "" ? 100px : 0px)
                             - (item.has-submenu ? 24px : 10px));
                         text: item.label;
-                        font-size: root.compact ? 12px : 13px;
+                        font-size: root.compact ? 13px : 14px;
                         color: i == root.selected ? Palette.on-accent : item.enabled ? Palette.text : Palette.text-muted;
                         vertical-alignment: center; overflow: elide;
                     }
@@ -601,7 +601,7 @@ component MenuPanel inherits Rectangle {
                             - 92px;
                         width: 92px;
                         text: item.shortcut;
-                        font-size: root.compact ? 12px : 13px;
+                        font-size: root.compact ? 13px : 14px;
                         color: i == root.selected ? Palette.on-accent
                             : Palette.text-muted;
                         horizontal-alignment: right;
@@ -764,7 +764,7 @@ component UpdateBanner inherits Rectangle {
                     + root.version
                     + (root.lang-en
                         ? " is available" : " disponible");
-                font-size: 13px * root.k; font-weight: 700;
+                font-size: 14px * root.k; font-weight: 700;
                 color: Palette.text; overflow: elide;
             }
             if root.notes != "": Text {
@@ -884,7 +884,7 @@ component UpdateProgress inherits Rectangle {
                 accessible-role: text;
                 accessible-label: round(clamp(root.percent, 0, 100)) + " %";
                 text: round(clamp(root.percent, 0, 100)) + " %";
-                font-size: 13px * root.k; font-weight: 700;
+                font-size: 14px * root.k; font-weight: 700;
                 color: Palette.on-accent; vertical-alignment: center;
             }
             Rectangle { horizontal-stretch: 1; }
@@ -954,7 +954,7 @@ component SidebarPanel inherits Rectangle {
     in property <bool> side-switch: false;
     // Densité (compact ou non, liste musique) calculée par
     // la fenêtre, une seule source pour les deux instances.
-    in property <length> panel-row-h: 34px;
+    in property <length> panel-row-h: 36px;
     in property <length> panel-row-spacing: 2px;
     in property <length> panel-row-pitch: 36px;
     // Densité adaptative des cartes réglages rapides,
@@ -1027,14 +1027,14 @@ component SidebarPanel inherits Rectangle {
         + root.playlist-extra * 0.5;
     property <length> effective-row-pitch:
         root.effective-row-h + root.effective-row-spacing;
-    in property <length> panel-row-font: 12px;
+    in property <length> panel-row-font: 14px;
     in property <length> panel-tab-h: 32px;
-    in property <length> panel-tab-font: 11px;
+    in property <length> panel-tab-font: 14px;
     in property <length> panel-header-h: 32px;
-    in property <length> panel-title-font: 14px;
+    in property <length> panel-title-font: 18px;
     in property <length> panel-footer-h: 30px;
     in property <length> panel-footer2-h: 34px;
-    in property <length> panel-footer-font: 12px;
+    in property <length> panel-footer-font: 14px;
     in property <length> panel-hover-btn: 28px;
     in property <length> panel-pad-x: 16px;
     in property <length> panel-pad-y: 14px;
@@ -1583,7 +1583,7 @@ component SidebarPanel inherits Rectangle {
                 playlist-total-text := Text {
                     accessible-role: none;
                     text: root.playlist-total;
-                    font-size: root.compact ? 10px : 11px;
+                    font-size: 12px;
                     font-weight: 600;
                     color: Palette.text-secondary;
                     vertical-alignment: center; } }
@@ -1658,7 +1658,7 @@ component SidebarPanel inherits Rectangle {
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
                 text: root.playlist-search-results;
-                font-size: root.compact ? 10px : 11px;
+                font-size: 12px;
                 color: Palette.text-secondary;
                 vertical-alignment: center;
             }
@@ -1721,7 +1721,7 @@ component SidebarPanel inherits Rectangle {
                 background: playlist-clear-query-touch.has-hover
                     ? Palette.veil-18 : transparent;
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                             glyph-size: 12px;
+                             glyph-size: 11px;
                              width: parent.width; height: parent.height; }
                 playlist-clear-query-touch := TouchArea {
                     accessible-role: button;
@@ -1922,7 +1922,7 @@ component SidebarPanel inherits Rectangle {
                 x: parent.width - 40px - self.preferred-width;
                 height: parent.height;
                 text: root.history-search-results;
-                font-size: root.compact ? 10px : 11px;
+                font-size: 12px;
                 color: Palette.text-secondary;
                 vertical-alignment: center;
             }
@@ -1983,7 +1983,7 @@ component SidebarPanel inherits Rectangle {
                 background: hist-clear-query-touch.has-hover
                     ? Palette.veil-18 : transparent;
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
-                             glyph-size: 12px;
+                             glyph-size: 11px;
                              width: parent.width; height: parent.height; }
                 hist-clear-query-touch := TouchArea {
                     accessible-role: button;
@@ -2238,7 +2238,7 @@ component SidebarPanel inherits Rectangle {
                             height: parent.height;
                             text: root.card-title(root.tab, i,
                                 root.items.length, root.lang-en);
-                            font-size: root.compact ? 11px : 12px;
+                            font-size: root.compact ? 13px : 14px;
                             font-weight: 600;
                             color: Palette.text-secondary;
                             vertical-alignment: bottom;
@@ -2425,7 +2425,7 @@ component SidebarPanel inherits Rectangle {
                         x: root.compact ? 6px : 8px;
                         width: 16px;
                         height: parent.height;
-                        glyph-size: 12px;
+                        glyph-size: 11px;
                         glyph-color: Palette.text-secondary;
                     }
                     if item.header: Text {
@@ -2475,7 +2475,7 @@ component SidebarPanel inherits Rectangle {
                            border-width: 1px;
                            border-color: Palette.accent-soft-40;
                            Text { accessible-role: none; text: item.logo-initials;
-                                  font-size: root.compact ? 8px : 9px; font-weight: 700;
+                                  font-size: root.compact ? 9px : 10px; font-weight: 700;
                                   color: Palette.accent; horizontal-alignment: center;
                                   vertical-alignment: center; } }
                     if !item.header && item.kind != 8: Text { accessible-role: none;
@@ -3255,7 +3255,7 @@ component SidebarPanel inherits Rectangle {
                                                 1, true)
                                             : item.eq-values[b];
                                         font-size: eq-col.width < 28px
-                                            ? 8px
+                                            ? 9px
                                             : root.compact
                                                 ? 9px : 10px;
                                         font-family:
@@ -3335,7 +3335,7 @@ component SidebarPanel inherits Rectangle {
                                         height: parent.height;
                                         text <=> root.slider-edit-text;
                                         font-size: eq-col.width < 28px
-                                            ? 8px
+                                            ? 9px
                                             : root.compact
                                                 ? 9px : 10px;
                                         font-family:
@@ -3587,7 +3587,7 @@ component SidebarPanel inherits Rectangle {
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
                             background: minus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.veil-18 : Palette.veil-08;
-                            DrawnGlyph { kind: 1; glyph-size: root.compact ? 12px : 14px;
+                            DrawnGlyph { kind: 1; glyph-size: root.compact ? 11px : 13px;
                                          glyph-color: item.enabled && !(item.step-max > item.step-min && item.step-value <= item.step-min) ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             minus-touch := TouchArea {
@@ -3606,7 +3606,7 @@ component SidebarPanel inherits Rectangle {
                         Rectangle { width: root.panel-hover-btn; height: root.panel-hover-btn; border-radius: root.compact ? 6px : 7px;
                             y: (parent.height - self.height) / 2;
                             background: plus-touch.has-hover && item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.veil-18 : Palette.veil-08;
-                            DrawnGlyph { kind: 2; glyph-size: root.compact ? 12px : 14px;
+                            DrawnGlyph { kind: 2; glyph-size: root.compact ? 11px : 13px;
                                          glyph-color: item.enabled && !(item.step-max > item.step-min && item.step-value >= item.step-max) ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             plus-touch := TouchArea {
@@ -3639,7 +3639,7 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (item.favorite || item.selected || pi-touch.has-hover || fav-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: fav-touch.has-hover ? Palette.veil-18 : transparent;
-                            DrawnGlyph { kind: item.favorite ? 18 : 17; glyph-size: root.compact ? 12px : 14px;
+                            DrawnGlyph { kind: item.favorite ? 18 : 17; glyph-size: root.compact ? 11px : 13px;
                                          glyph-color: Palette.text;
                                          width: parent.width; height: parent.height; }
                             fav-touch := TouchArea {
@@ -3672,7 +3672,7 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || up-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: up-touch.has-hover && item.can-move-up ? Palette.veil-18 : transparent;
-                            DrawnGlyph { kind: 3; glyph-size: root.compact ? 12px : 14px;
+                            DrawnGlyph { kind: 3; glyph-size: root.compact ? 11px : 13px;
                                          glyph-color: item.can-move-up ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             up-touch := TouchArea {
@@ -3701,7 +3701,7 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || down-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: down-touch.has-hover && item.can-move-down ? Palette.veil-18 : transparent;
-                            DrawnGlyph { kind: 4; glyph-size: root.compact ? 12px : 14px;
+                            DrawnGlyph { kind: 4; glyph-size: root.compact ? 11px : 13px;
                                          glyph-color: item.can-move-down ? Palette.text : Palette.veil-25;
                                          width: parent.width; height: parent.height; }
                             down-touch := TouchArea {
@@ -3734,7 +3734,7 @@ component SidebarPanel inherits Rectangle {
                             opacity: !root.playlist-dragging && (pi-touch.has-hover || rm-touch.has-hover) ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                             background: rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
-                            DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                                          width: parent.width; height: parent.height; }
                             rm-touch := TouchArea {
                                 accessible-role: button;
@@ -3773,7 +3773,7 @@ component SidebarPanel inherits Rectangle {
                         opacity: pi-touch.has-hover || hist-rm-touch.has-hover ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                         background: hist-rm-touch.has-hover ? Palette.danger-soft-20 : transparent;
-                        DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                        DrawnGlyph { kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                                      width: parent.width; height: parent.height; }
                         hist-rm-touch := TouchArea {
                             accessible-role: button;
@@ -4058,13 +4058,13 @@ component SidebarPanel inherits Rectangle {
                 if root.playlist-favorites-count > 0: Rectangle {
                     x: parent.width - self.width - 2px; y: 2px;
                     width: max(16px, fav-count-text.preferred-width + 8px);
-                    height: 13px; border-radius: 6.5px;
+                    height: 16px; border-radius: 8px;
                     background: root.playlist-favorites-only
                         ? Palette.on-accent : Palette.accent-fill;
                     fav-count-text := Text {
                         accessible-role: none;
                         text: root.playlist-favorites-count;
-                        font-size: 9px; font-weight: 700;
+                        font-size: 12px; font-weight: 700;
                         color: root.playlist-favorites-only
                             ? Palette.accent-fill : Palette.on-accent;
                         horizontal-alignment: center;
@@ -4088,7 +4088,7 @@ component SidebarPanel inherits Rectangle {
                 accessible-role: text;
                 accessible-label: root.playlist-total-accessible;
                 Text { accessible-role: none; text: root.playlist-total;
-                       font-size: root.compact ? 10px : 11px;
+                       font-size: 12px;
                        color: Palette.text-secondary;
                        horizontal-alignment: right;
                        vertical-alignment: center; } }
@@ -5000,18 +5000,18 @@ export component App inherits Window {
     // pas — contenu défilant, glisser playlist, indicateurs
     // de dépôt et auto-défilement lisent panel-row-pitch,
     // jamais un 36 en dur. Normal = historique inchangé
-    // (34 + 2 = 36, onglets 32), compact = 28 + 1 = 29.
-    property <length> panel-row-h: root.compact-interface ? 28px : 34px;
+    // Fluent : Body 14 en ligne 36, compact Body 13 en 30.
+    property <length> panel-row-h: root.compact-interface ? 30px : 36px;
     property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;
     property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;
-    property <length> panel-row-font: root.compact-interface ? Palette.font-small : Palette.font-row;
-    property <length> panel-tab-h: root.compact-interface ? 26px : 32px;
-    property <length> panel-tab-font: root.compact-interface ? 10px : Palette.font-small;
-    property <length> panel-header-h: root.compact-interface ? 26px : 32px;
-    property <length> panel-title-font: root.compact-interface ? Palette.font-body : Palette.font-panel-title;
-    property <length> panel-footer-h: root.compact-interface ? 26px : 30px;
-    property <length> panel-footer2-h: root.compact-interface ? 28px : 34px;
-    property <length> panel-footer-font: root.compact-interface ? Palette.font-small : Palette.font-row;
+    property <length> panel-row-font: root.compact-interface ? 13px : Palette.font-row;
+    property <length> panel-tab-h: root.compact-interface ? 28px : 34px;
+    property <length> panel-tab-font: root.compact-interface ? 13px : Palette.font-body;
+    property <length> panel-header-h: root.compact-interface ? 30px : 36px;
+    property <length> panel-title-font: root.compact-interface ? Palette.font-subtitle : Palette.font-panel-title;
+    property <length> panel-footer-h: root.compact-interface ? 28px : 32px;
+    property <length> panel-footer2-h: root.compact-interface ? 30px : 36px;
+    property <length> panel-footer-font: root.compact-interface ? 13px : Palette.font-body;
     property <length> panel-hover-btn: root.compact-interface ? 24px : 28px;
     // Densité OSC + menus (layout::chrome_density, cahier
     // §5/§6) : compact resserre les respirations verticales
@@ -5043,7 +5043,7 @@ export component App inherits Window {
     // Dix familles regroupées sous un seul bouton
     // (décision Redouane 23 déc. 2026) : hamburger 44,
     // titre enfin centré et lisible.
-    property <length> menus-end-w: 112px * root.k;
+    property <length> menus-end-w: 116px * root.k;
     property <bool> title-in-bar: root.title-wanted
         && !root.music-mode && !root.mini-mode
         && root.width - root.menus-end-w
@@ -6326,7 +6326,7 @@ export component App inherits Window {
                     alignment: center;
                     spacing: 2px;
                     Text { accessible-role: none; text: "Pandia"; font-size: 20px; font-weight: 700; color: Palette.text; }
-                    Text { accessible-role: none; text: root.home-line; font-size: 13px; color: Palette.text-secondary; }
+                    Text { accessible-role: none; text: root.home-line; font-size: 12px; color: Palette.text-secondary; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 VerticalLayout {
@@ -6336,7 +6336,7 @@ export component App inherits Window {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: open-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                         animate background { duration: root.hover-dur; easing: ease-out; }
-                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: root.lang-en ? "Open a file…" : "Ouvrir un fichier…"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         open-touch := TouchArea {
                             accessible-role: button;
@@ -6349,7 +6349,7 @@ export component App inherits Window {
                         width: 170px; height: 32px; border-radius: 8px;
                         background: url-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                         animate background { duration: root.hover-dur; easing: ease-out; }
-                        Text { accessible-role: none; text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: Palette.text; font-size: 13px;
+                        Text { accessible-role: none; text: root.lang-en ? "Open a URL…" : "Ouvrir une adresse…"; color: Palette.text; font-size: 14px;
                                horizontal-alignment: center; vertical-alignment: center; }
                         url-touch := TouchArea {
                             accessible-role: button;
@@ -6413,9 +6413,9 @@ export component App inherits Window {
                 if root.home-large: VerticalLayout {
                     x: 28px; y: 24px; width: parent.width * 0.52; height: parent.height - 48px;
                     spacing: 8px; alignment: start;
-                    Text { accessible-role: none; text: root.lang-en ? "Resume" : "Reprendre"; font-size: 13px; font-weight: 700; color: Palette.text-secondary; }
+                    Text { accessible-role: none; text: root.lang-en ? "Resume" : "Reprendre"; font-size: 14px; font-weight: 700; color: Palette.text-secondary; }
                     Text { accessible-role: none; text: root.resume-title; font-size: 28px; font-weight: 700; color: Palette.text; overflow: elide; }
-                    Text { accessible-role: none; text: root.resume-detail; font-size: 13px; color: Palette.text-secondary; overflow: elide; }
+                    Text { accessible-role: none; text: root.resume-detail; font-size: 12px; color: Palette.text-secondary; overflow: elide; }
                     if root.resume-progress >= 0: Rectangle {
                         height: 4px; border-radius: 2px; background: Palette.veil-25;
                         Rectangle { x: 0px; width: parent.width * root.resume-progress; height: parent.height; border-radius: 2px; background: Palette.accent-fill; }
@@ -6423,12 +6423,12 @@ export component App inherits Window {
                     Rectangle { height: 8px; }
                     Rectangle {
                         width: min(parent.width, 340px); height: 36px; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; x: 16px; width: parent.width - 32px; height: parent.height; text: root.resume-shown; font-size: 13px; font-weight: 600; color: Palette.on-accent; vertical-alignment: center; overflow: elide; }
+                        Text { accessible-role: none; x: 16px; width: parent.width - 32px; height: parent.height; text: root.resume-shown; font-size: 14px; font-weight: 600; color: Palette.on-accent; vertical-alignment: center; overflow: elide; }
                     }
                 }
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Text { accessible-role: none; visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown;
-                       font-size: 13px; color: Palette.text; vertical-alignment: center; overflow: elide; }
+                       font-size: 14px; color: Palette.text; vertical-alignment: center; overflow: elide; }
                 resume-touch := TouchArea {
                     accessible-role: button;
                     accessible-label: root.resume-label;
@@ -6436,7 +6436,7 @@ export component App inherits Window {
                     accessible-action-default => { if (!root.has-media && root.resume-label != "") { self.clicked(); } }
                     enabled: !root.has-media && root.resume-label != ""; clicked => { root.resume-last(); } }
             }
-            Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 13px; font-weight: 700; color: Palette.text-secondary; }
+            Text { accessible-role: none; text: root.lang-en ? "Recent" : "Récents"; font-size: 14px; font-weight: 700; color: Palette.text-secondary; }
             recent-flick := Flickable {
                 accessible-role: list;
                 accessible-label: root.lang-en ? "Recent" : "Récents";
@@ -6558,9 +6558,9 @@ export component App inherits Window {
                             DrawnGlyph { kind: row.kind == 1 ? 11 : row.kind == 2 ? 12 : 13;
                                          width: 20px; height: parent.height;
                                          glyph-size: 15px; glyph-color: Palette.accent; }
-                            Text { accessible-role: none; text: row.title; font-size: 13px; color: Palette.text;
+                            Text { accessible-role: none; text: row.title; font-size: 14px; color: Palette.text;
                                    vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                            Text { accessible-role: none; text: row.detail; font-size: 11px; color: Palette.text-secondary;
+                            Text { accessible-role: none; text: row.detail; font-size: 12px; color: Palette.text-secondary;
                                    vertical-alignment: center; }
                             // Bouton dossier au survol :
                             // afficher dans l'Explorateur
@@ -6635,14 +6635,14 @@ export component App inherits Window {
                 opacity: root.recent-rows.length == 0 ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 text: root.lang-en ? "Drop movies, a folder or subtitles here." : "Glissez des films, un dossier ou des sous-titres ici.";
-                font-size: 12px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center;
+                font-size: 14px; color: Palette.text-secondary; horizontal-alignment: center; vertical-alignment: center;
             }
             if root.notice != "": Text {
                 accessible-role: none;
                 opacity: 0;
                 animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 init => { self.opacity = 1; }
-                text: root.notice; font-size: 12px; color: Palette.danger;
+                text: root.notice; font-size: 14px; color: Palette.danger;
                 horizontal-alignment: center; wrap: word-wrap;
             }
         }
@@ -6660,7 +6660,7 @@ export component App inherits Window {
             VerticalLayout {
                 alignment: center; spacing: 12px;
                 HorizontalLayout { alignment: center;
-                    Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+                    Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 18px; font-weight: 600; color: Palette.text; } }
                 HorizontalLayout { alignment: center;
                     Rectangle {
                         width: 420px; height: 36px; border-radius: 8px;
@@ -6672,14 +6672,14 @@ export component App inherits Window {
                             accessible-enabled: !root.has-media && root.url-open;
                             enabled: !root.has-media && root.url-open;
                             x: 10px; width: parent.width - 20px;
-                            font-size: 13px; color: Palette.text; vertical-alignment: center;
+                            font-size: 14px; color: Palette.text; vertical-alignment: center;
                             accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); }
                         }
                     }
                 }
                 HorizontalLayout { alignment: center; spacing: 10px;
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
+                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px;
                                horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
@@ -6688,7 +6688,7 @@ export component App inherits Window {
                             accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
                             enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                        Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
@@ -6791,7 +6791,7 @@ export component App inherits Window {
             x: 10px * root.k; width: parent.width - 20px * root.k;
             y: 4px * root.k; height: 18px * root.k;
             text: root.media-title;
-            font-size: 13px * root.k; font-weight: 700; color: Palette.text;
+            font-size: 14px * root.k; font-weight: 700; color: Palette.text;
             horizontal-alignment: center; vertical-alignment: center;
             overflow: elide;
         }
@@ -6801,7 +6801,7 @@ export component App inherits Window {
             x: 10px * root.k; width: parent.width - 20px * root.k;
             y: 22px * root.k; height: 16px * root.k;
             text: root.music-subtitle;
-            font-size: 11px * root.k; color: Palette.text-secondary;
+            font-size: 12px * root.k; color: Palette.text-secondary;
             horizontal-alignment: center; vertical-alignment: center;
             overflow: elide;
         }
@@ -7086,7 +7086,7 @@ export component App inherits Window {
                 background: back-touch.pressed ? Palette.veil-18 : back-touch.has-hover ? Palette.veil-12 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
                     width: 22px * root.k; height: 14px * root.k;
                     viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
                     commands: "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
@@ -7142,7 +7142,7 @@ export component App inherits Window {
                 background: fwd-touch.pressed ? Palette.veil-18 : fwd-touch.has-hover ? Palette.veil-12 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 1px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
                     width: 22px * root.k; height: 14px * root.k;
                     viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
                     commands: "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
@@ -7219,7 +7219,7 @@ export component App inherits Window {
             opacity: root.music-mode ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.music-subtitle;
-            font-size: 11px * root.k; color: Palette.text-secondary;
+            font-size: 12px * root.k; color: Palette.text-secondary;
             horizontal-alignment: center; vertical-alignment: center;
             overflow: elide;
         }
@@ -7282,8 +7282,8 @@ export component App inherits Window {
                 background: music-list-touch.pressed ? Palette.veil-18 : root.playlist-open || music-list-touch.has-hover ? Palette.veil-12 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
-                    width: 18px * root.k; height: 14px * root.k;
+                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    width: 18px * root.k; height: 13px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
                     fill: root.playlist-open ? Palette.accent-soft-20 : transparent;
                     stroke: root.playlist-open ? Palette.accent : Palette.text;
@@ -7311,8 +7311,8 @@ export component App inherits Window {
                 opacity: root.music-cover ? 1 : 0.35;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
-                    x: 3px * root.k; y: (parent.height - 14px * root.k) / 2;
-                    width: 18px * root.k; height: 14px * root.k;
+                    x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
+                    width: 18px * root.k; height: 13px * root.k;
                     border-width: 1.5px; border-color: root.music-cover-hidden ? Palette.accent : Palette.text; border-radius: 3px * root.k;
                     Rectangle {
                         x: 3px * root.k; y: 3px * root.k;
@@ -7384,7 +7384,7 @@ export component App inherits Window {
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
-            font-size: root.music-mode ? 9px * root.k : 11px * root.k;
+            font-size: root.music-mode ? 9px * root.k : 12px * root.k;
             font-family: "Segoe UI Variable";
             color: Palette.text-secondary;
             vertical-alignment: center;
@@ -7567,7 +7567,7 @@ export component App inherits Window {
                 width: parent.width;
                 height: parent.height;
                 text: root.dur-label;
-                font-size: root.music-mode ? 9px * root.k : 11px * root.k;
+                font-size: root.music-mode ? 9px * root.k : 12px * root.k;
                 font-family: "Segoe UI Variable";
                 color: dur-touch.has-hover ? Palette.text : Palette.text-secondary;
                 vertical-alignment: center;
@@ -7791,7 +7791,7 @@ export component App inherits Window {
                 background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open ? Palette.veil-12 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: 4px * root.k; y: (parent.height - 14px * root.k) / 2;
+                    x: 4px * root.k; y: (parent.height - 13px * root.k) / 2;
                     width: 16px * root.k; height: 14px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
                     fill: root.playlist-open ? Palette.accent-soft-20 : transparent;
@@ -7943,7 +7943,7 @@ export component App inherits Window {
                 accessible-role: none;
                 text: root.seek-hover-time;
                 height: 18px * root.k;
-                font-size: 13px * root.k;
+                font-size: 14px * root.k;
                 font-weight: 700;
                 font-family: "Segoe UI Variable";
                 color: Palette.text;
@@ -8374,7 +8374,7 @@ export component App inherits Window {
             ? (root.compact-interface ? 46px : 56px)
             : root.panel-row-pitch;
         panel-row-font: root.settings-panel == 2
-            ? (root.compact-interface ? 12px : 13px)
+            ? (root.compact-interface ? 13px : 14px)
             : root.panel-row-font;
         panel-tab-h: root.panel-tab-h;
         panel-tab-font: root.panel-tab-font;
@@ -8564,7 +8564,7 @@ export component App inherits Window {
         Rectangle {
             x: 12px * root.k;
             y: (parent.height - 32px * root.k) / 2;
-            width: 92px * root.k; height: 32px * root.k;
+            width: 96px * root.k; height: 32px * root.k;
             border-radius: 8px * root.k;
             background: root.menu-open && root.menu-family-index == 0
                 ? Palette.accent-fill
@@ -8587,7 +8587,7 @@ export component App inherits Window {
                 width: 46px * root.k;
                 height: parent.height;
                 text: "Menu";
-                font-size: 13px * root.k;
+                font-size: 14px * root.k;
                 font-weight: 600;
                 color: root.menu-open && root.menu-family-index == 0
                     ? Palette.on-accent : Palette.text;
@@ -8660,7 +8660,7 @@ export component App inherits Window {
                 width: max(0px, parent.width - 16px * root.k);
                 height: parent.height;
                 text: root.media-title;
-                font-size: 13px * root.k;
+                font-size: 14px * root.k;
                 font-weight: 600;
                 color: Palette.text;
                 horizontal-alignment: center;
@@ -8735,7 +8735,7 @@ export component App inherits Window {
             width: 60px * root.k;
             height: parent.height;
             text: root.speed-shown;
-            font-size: 10px * root.k;
+            font-size: 12px * root.k;
             color: Palette.text-secondary;
             horizontal-alignment: right;
             vertical-alignment: center;
@@ -8927,7 +8927,7 @@ export component App inherits Window {
         background: Palette.surface-a90;
         TouchArea { enabled: root.has-media && root.url-open; }
         VerticalLayout { alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 18px; font-weight: 600; color: Palette.text; } }
             HorizontalLayout { alignment: center;
                 Rectangle { width: 420px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                     url-input2 := TextInput {
@@ -8935,7 +8935,7 @@ export component App inherits Window {
                         accessible-label: root.lang-en ? "URL" : "Adresse";
                         accessible-value: self.text;
                         accessible-enabled: root.has-media && root.url-open;
-                        enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 13px; color: Palette.text; vertical-alignment: center;
+                        enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 14px; color: Palette.text; vertical-alignment: center;
                         // Hors fs : Échap sur le champ (voir rognage).
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
@@ -8947,7 +8947,7 @@ export component App inherits Window {
                         accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -8955,7 +8955,7 @@ export component App inherits Window {
                         accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
                         enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                    Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Open" : "Ouvrir";
@@ -8996,7 +8996,7 @@ export component App inherits Window {
         background: Palette.surface-a90;
         TouchArea { enabled: root.text-edit-open; }
         VerticalLayout { alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.text-edit-label; font-size: 14px; font-weight: 700; color: Palette.text; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.text-edit-label; font-size: 18px; font-weight: 600; color: Palette.text; } }
             HorizontalLayout { alignment: center;
                 Rectangle { width: 460px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
                     edit-input := TextInput {
@@ -9004,7 +9004,7 @@ export component App inherits Window {
                         accessible-label: root.text-edit-label;
                         accessible-value: self.text;
                         accessible-enabled: root.text-edit-open;
-                        enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 13px; color: Palette.text; vertical-alignment: center;
+                        enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 14px; color: Palette.text; vertical-alignment: center;
                         // Hors fs : Échap sur le champ (voir rognage).
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
@@ -9016,7 +9016,7 @@ export component App inherits Window {
                         accepted => { root.text-edit-open = false; root.text-edit-accepted(self.text); if (!root.text-edit-open) { fs.focus(); } } } } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
-                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -9024,7 +9024,7 @@ export component App inherits Window {
                         accessible-action-default => { if (root.text-edit-open) { self.clicked(); } }
                         enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-cancelled(); fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
-                    Text { accessible-role: none; text: root.lang-en ? "Confirm" : "Valider"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    Text { accessible-role: none; text: root.lang-en ? "Confirm" : "Valider"; color: Palette.on-accent; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
                         accessible-role: button;
                         accessible-label: root.lang-en ? "Confirm" : "Valider";
@@ -9048,9 +9048,9 @@ export component App inherits Window {
         background: Palette.surface-a90;
         TouchArea { enabled: root.delete-open; }
         VerticalLayout { x: 0px; y: 0px; width: parent.width; height: parent.height; alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?"; font-size: 14px; font-weight: 700; color: Palette.text; } }
+            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?"; font-size: 18px; font-weight: 600; color: Palette.text; } }
             HorizontalLayout { alignment: center;
-                Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 13px; color: Palette.text-bright; horizontal-alignment: center; wrap: word-wrap; } }
+                Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 14px; color: Palette.text-bright; horizontal-alignment: center; wrap: word-wrap; } }
             HorizontalLayout { alignment: center; spacing: 10px;
                 // Anneau de focus extérieur accent monochrome (3 px
                 // autour du bouton, visible aussi sur le
@@ -9061,7 +9061,7 @@ export component App inherits Window {
                         opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.veil-08;
-                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
                             accessible-label: root.lang-en ? "Cancel" : "Annuler";
@@ -9076,7 +9076,7 @@ export component App inherits Window {
                         opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
                         animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
                     Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; text: root.lang-en ? "Move to trash" : "Mettre à la corbeille"; color: Palette.on-accent; font-size: 13px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Move to trash" : "Mettre à la corbeille"; color: Palette.on-accent; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                         TouchArea {
                             accessible-role: button;
                             accessible-label: root.lang-en ? "Move to trash" : "Mettre à la corbeille";
@@ -9141,7 +9141,7 @@ export component App inherits Window {
                 height: 226px;
                 x: (parent.width - self.width) / 2;
                 y: max(8px, parent.height - self.height - 18px);
-                border-radius: 14px;
+                border-radius: 13px;
                 background: Palette.surface-a85;
                 border-width: 1px; border-color: Palette.veil-18;
                 TouchArea { enabled: root.crop-open; }
@@ -9150,8 +9150,8 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: root.lang-en ? "Custom crop" : "Rognage personnalisé"; font-size: 14px;
-                               font-weight: 700; color: Palette.text; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Custom crop" : "Rognage personnalisé"; font-size: 18px;
+                               font-weight: 600; color: Palette.text; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
                         // Rust, champs invalides = pas de bascule).
@@ -9164,7 +9164,7 @@ export component App inherits Window {
                                 background: !root.crop-unit-px ? Palette.accent-fill
                                     : crop-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "%"; color: !root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: !root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 crop-pct-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -9183,7 +9183,7 @@ export component App inherits Window {
                                 background: root.crop-unit-px ? Palette.accent-fill
                                     : crop-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "px"; color: root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 crop-px-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -9214,7 +9214,7 @@ export component App inherits Window {
                     HorizontalLayout { spacing: 10px;
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Left (px)" : "Gauche (px)") : (root.lang-en ? "Left (%)" : "Gauche (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 0 ? Palette.accent : Palette.veil-18;
@@ -9226,7 +9226,7 @@ export component App inherits Window {
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-left;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.crop-preview(crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
@@ -9240,7 +9240,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Right (px)" : "Droite (px)") : (root.lang-en ? "Right (%)" : "Droite (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 1 ? Palette.accent : Palette.veil-18;
@@ -9252,7 +9252,7 @@ export component App inherits Window {
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-right;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.crop-preview(crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
@@ -9266,7 +9266,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Top (px)" : "Haut (px)") : (root.lang-en ? "Top (%)" : "Haut (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 2 ? Palette.accent : Palette.veil-18;
@@ -9278,7 +9278,7 @@ export component App inherits Window {
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-top;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.crop-preview(crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
@@ -9292,7 +9292,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Bottom (px)" : "Bas (px)") : (root.lang-en ? "Bottom (%)" : "Bas (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.crop-focus == 3 ? Palette.accent : Palette.veil-18;
@@ -9304,7 +9304,7 @@ export component App inherits Window {
                                     accessible-enabled: root.crop-open;
                                     enabled: root.crop-open;
                                     text <=> root.crop-bottom;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.crop-preview(crop-left-input.text,
                                         crop-right-input.text, crop-top-input.text,
@@ -9321,7 +9321,7 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: crop-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 14px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-reset-touch := TouchArea {
                                 accessible-role: button;
@@ -9334,7 +9334,7 @@ export component App inherits Window {
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: crop-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-cancel-touch := TouchArea {
                                 accessible-role: button;
@@ -9346,7 +9346,7 @@ export component App inherits Window {
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: crop-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             crop-apply-touch := TouchArea {
                                 accessible-role: button;
@@ -9361,7 +9361,7 @@ export component App inherits Window {
                     Text {
                         height: 14px;
                         text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
-                        font-size: 11px; color: Palette.text-secondary;
+                        font-size: 12px; color: Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;
                     }
@@ -9423,7 +9423,7 @@ export component App inherits Window {
                 height: 226px;
                 x: (parent.width - self.width) / 2;
                 y: max(8px, parent.height - self.height - 18px);
-                border-radius: 14px;
+                border-radius: 13px;
                 background: Palette.surface-a85;
                 border-width: 1px; border-color: Palette.veil-18;
                 TouchArea { enabled: root.delogo-open; }
@@ -9432,8 +9432,8 @@ export component App inherits Window {
                     width: parent.width - 32px; height: parent.height - 32px;
                     spacing: 10px;
                     HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo"; font-size: 14px;
-                               font-weight: 700; color: Palette.text; vertical-alignment: center; }
+                        Text { accessible-role: none; text: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo"; font-size: 18px;
+                               font-weight: 600; color: Palette.text; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                         // Bascule d'unité % / px (conversion côté
                         // Rust, champs invalides = pas de bascule).
@@ -9446,7 +9446,7 @@ export component App inherits Window {
                                 background: !root.delogo-unit-px ? Palette.accent-fill
                                     : delogo-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "%"; color: !root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "%"; color: !root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 delogo-pct-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -9465,7 +9465,7 @@ export component App inherits Window {
                                 background: root.delogo-unit-px ? Palette.accent-fill
                                     : delogo-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                                 animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "px"; color: root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 13px; font-weight: 600;
+                                Text { accessible-role: none; text: "px"; color: root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
                                        horizontal-alignment: center; vertical-alignment: center; }
                                 delogo-px-touch := TouchArea {
                                     accessible-role: radio-button;
@@ -9496,7 +9496,7 @@ export component App inherits Window {
                     HorizontalLayout { spacing: 10px;
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.delogo-unit-px ? "X (px)" : "X (%)";
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 0 ? Palette.accent : Palette.veil-18;
@@ -9508,7 +9508,7 @@ export component App inherits Window {
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-x;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.delogo-preview(delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
@@ -9522,7 +9522,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.delogo-unit-px ? "Y (px)" : "Y (%)";
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 1 ? Palette.accent : Palette.veil-18;
@@ -9534,7 +9534,7 @@ export component App inherits Window {
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-y;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.delogo-preview(delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
@@ -9548,7 +9548,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Width (px)" : "Largeur (px)") : (root.lang-en ? "Width (%)" : "Largeur (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 2 ? Palette.accent : Palette.veil-18;
@@ -9560,7 +9560,7 @@ export component App inherits Window {
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-w;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.delogo-preview(delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
@@ -9574,7 +9574,7 @@ export component App inherits Window {
                                 } } }
                         VerticalLayout { horizontal-stretch: 1; spacing: 4px;
                             Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Height (px)" : "Hauteur (px)") : (root.lang-en ? "Height (%)" : "Hauteur (%)");
-                                   font-size: 12px; color: Palette.text-soft; horizontal-alignment: center; }
+                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
                             Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
                                 border-width: 1px;
                                 border-color: root.delogo-focus == 3 ? Palette.accent : Palette.veil-18;
@@ -9586,7 +9586,7 @@ export component App inherits Window {
                                     accessible-enabled: root.delogo-open;
                                     enabled: root.delogo-open;
                                     text <=> root.delogo-h;
-                                    font-size: 13px; color: Palette.text;
+                                    font-size: 14px; color: Palette.text;
                                     horizontal-alignment: center; vertical-alignment: center;
                                     edited => { root.delogo-preview(delogo-x-input.text,
                                         delogo-y-input.text, delogo-w-input.text,
@@ -9603,7 +9603,7 @@ export component App inherits Window {
                         Rectangle { width: 130px; height: 32px; border-radius: 8px;
                             background: delogo-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 14px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-reset-touch := TouchArea {
                                 accessible-role: button;
@@ -9616,7 +9616,7 @@ export component App inherits Window {
                         Rectangle { width: 110px; height: 32px; border-radius: 8px;
                             background: delogo-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 13px;
+                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-cancel-touch := TouchArea {
                                 accessible-role: button;
@@ -9628,7 +9628,7 @@ export component App inherits Window {
                         Rectangle { width: 120px; height: 32px; border-radius: 8px;
                             background: delogo-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
                             animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                    horizontal-alignment: center; vertical-alignment: center; }
                             delogo-apply-touch := TouchArea {
                                 accessible-role: button;
@@ -9643,7 +9643,7 @@ export component App inherits Window {
                     Text {
                         height: 14px;
                         text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
-                        font-size: 11px; color: Palette.text-secondary;
+                        font-size: 12px; color: Palette.text-secondary;
                         horizontal-alignment: center; vertical-alignment: center;
                         overflow: elide;
                     }
@@ -9720,7 +9720,7 @@ export component App inherits Window {
         x: 10px;
         y: parent.height - 22px;
         text: root.metrics-line;
-        font-size: 11px;
+        font-size: 12px;
         color: Palette.veil-60;
     }
 }
@@ -9741,7 +9741,7 @@ component HistoryPillButton inherits Rectangle {
     in property <duration> hover-dur: 110ms;
     callback clicked();
     height: 28px;
-    border-radius: 14px;
+    border-radius: 13px;
     background: root.danger ? Palette.danger-fill
         : root.active ? Palette.accent-fill
         : touch.has-hover && root.enabled ? Palette.veil-18 : Palette.veil-08;
@@ -10062,7 +10062,7 @@ export component HistoryWindow inherits Window {
                     accessible-role: none;
                     text: root.lang-en
                         ? "Playback History" : "Historique de lecture";
-                    font-size: 16px; font-weight: 700;
+                    font-size: 18px; font-weight: 600;
                     color: Palette.text;
                     vertical-alignment: center;
                 }
@@ -10083,7 +10083,7 @@ export component HistoryWindow inherits Window {
                             - self.preferred-width;
                         height: parent.height;
                         text: root.search-results;
-                        font-size: 11px;
+                        font-size: 12px;
                         color: Palette.text-secondary;
                         vertical-alignment: center;
                     }
@@ -10094,7 +10094,7 @@ export component HistoryWindow inherits Window {
                         text: root.lang-en
                             ? "Search history…"
                             : "Rechercher dans l’historique…";
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text-secondary;
                         vertical-alignment: center;
                         overflow: elide;
@@ -10113,7 +10113,7 @@ export component HistoryWindow inherits Window {
                                 : 0px);
                         height: parent.height;
                         text <=> root.query;
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text;
                         vertical-alignment: center;
                         single-line: true;
@@ -10189,7 +10189,7 @@ export component HistoryWindow inherits Window {
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
                         DrawnGlyph {
-                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                             width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
@@ -10232,7 +10232,7 @@ export component HistoryWindow inherits Window {
                             width: min(180px,
                                 chip-text.preferred-width + 24px);
                             height: 28px;
-                            border-radius: 14px;
+                            border-radius: 13px;
                             background: chip-touch.has-hover
                                     || chip-focus.has-focus
                                 ? Palette.accent-fill : Palette.veil-08;
@@ -10242,7 +10242,7 @@ export component HistoryWindow inherits Window {
                                 x: 12px;
                                 width: parent.width - 24px;
                                 text: search;
-                                font-size: 12px;
+                                font-size: 14px;
                                 color: chip-touch.has-hover
                                         || chip-focus.has-focus
                                     ? Palette.on-accent : Palette.text;
@@ -10349,7 +10349,7 @@ export component HistoryWindow inherits Window {
                     accessible-role: none;
                     horizontal-stretch: 1;
                     text: root.lang-en ? "Media" : "Média";
-                    font-size: 12px; font-weight: 700;
+                    font-size: 14px; font-weight: 700;
                     color: Palette.text-secondary;
                     vertical-alignment: center;
                     overflow: elide;
@@ -10358,7 +10358,7 @@ export component HistoryWindow inherits Window {
                     accessible-role: none;
                     width: 96px;
                     text: root.lang-en ? "Progress" : "Progression";
-                    font-size: 12px; font-weight: 700;
+                    font-size: 14px; font-weight: 700;
                     color: Palette.text-secondary;
                     vertical-alignment: center;
                     overflow: elide;
@@ -10367,7 +10367,7 @@ export component HistoryWindow inherits Window {
                     accessible-role: none;
                     width: 118px;
                     text: root.lang-en ? "Played" : "Lu le";
-                    font-size: 12px; font-weight: 700;
+                    font-size: 14px; font-weight: 700;
                     color: Palette.text-secondary;
                     vertical-alignment: center;
                     overflow: elide;
@@ -10395,7 +10395,7 @@ export component HistoryWindow inherits Window {
                         : (root.lang-en
                             ? "No result for this search."
                             : "Aucun résultat pour cette recherche.");
-                    font-size: 13px;
+                    font-size: 14px;
                     color: Palette.text-secondary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -10469,7 +10469,7 @@ export component HistoryWindow inherits Window {
                                     text: item.header
                                         ? item.media + " · " + item.count
                                         : item.media;
-                                    font-size: 13px;
+                                    font-size: 14px;
                                     font-weight: item.header ? 700 : 400;
                                     color: item.header ? Palette.accent : Palette.text;
                                     vertical-alignment: center;
@@ -10479,7 +10479,7 @@ export component HistoryWindow inherits Window {
                                     accessible-role: none;
                                     width: 96px;
                                     text: item.header ? "" : item.progress;
-                                    font-size: 13px;
+                                    font-size: 14px;
                                     color: Palette.text-soft;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -10488,7 +10488,7 @@ export component HistoryWindow inherits Window {
                                     accessible-role: none;
                                     width: 118px;
                                     text: item.header ? "" : item.played;
-                                    font-size: 13px;
+                                    font-size: 14px;
                                     color: Palette.text-soft;
                                     vertical-alignment: center;
                                     overflow: elide;
@@ -10507,7 +10507,7 @@ export component HistoryWindow inherits Window {
                                             ? 1 : 0;
                                         animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                                         DrawnGlyph {
-                                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                                             width: parent.width; height: parent.height;
                                         }
                                         remove-touch := TouchArea {
@@ -10630,7 +10630,7 @@ export component HistoryWindow inherits Window {
                             x: 10px;
                             width: parent.width - 20px;
                             text: action[1];
-                            font-size: 13px;
+                            font-size: 14px;
                             color: ctx-touch.has-hover
                                     || idx == root.context-selected
                                 ? Palette.on-accent : Palette.text;
@@ -10692,7 +10692,7 @@ export component HistoryWindow inherits Window {
                         text: root.lang-en
                             ? "Move this file to the trash?"
                             : "Mettre ce fichier à la corbeille ?";
-                        font-size: 14px; font-weight: 700;
+                        font-size: 18px; font-weight: 600;
                         color: Palette.text;
                     }
                 }
@@ -10702,7 +10702,7 @@ export component HistoryWindow inherits Window {
                         accessible-role: none;
                         text: root.delete-message;
                         width: min(520px, parent.width - 48px);
-                        font-size: 13px; color: Palette.text-bright;
+                        font-size: 14px; color: Palette.text-bright;
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }
@@ -10727,7 +10727,7 @@ export component HistoryWindow inherits Window {
                             Text {
                                 accessible-role: none;
                                 text: root.lang-en ? "Cancel" : "Annuler";
-                                color: Palette.text; font-size: 13px;
+                                color: Palette.text; font-size: 14px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -10774,7 +10774,7 @@ export component HistoryWindow inherits Window {
                                 text: root.lang-en
                                     ? "Move to trash"
                                     : "Mettre à la corbeille";
-                                color: Palette.on-accent; font-size: 13px;
+                                color: Palette.on-accent; font-size: 14px;
                                 font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -10957,7 +10957,7 @@ export component SettingsWindow inherits Window {
                         Text {
                             accessible-role: none;
                             text: root.lang-en ? "Settings" : "Réglages";
-                            font-size: 16px; font-weight: 700;
+                            font-size: 18px; font-weight: 600;
                             color: Palette.text;
                             vertical-alignment: center;
                         }
@@ -10977,7 +10977,7 @@ export component SettingsWindow inherits Window {
                             text: root.lang-en
                                 ? "Search settings…"
                                 : "Rechercher un réglage…";
-                            font-size: 13px;
+                            font-size: 14px;
                             color: Palette.text-secondary;
                             vertical-alignment: center;
                             overflow: elide;
@@ -10991,7 +10991,7 @@ export component SettingsWindow inherits Window {
                             width: parent.width - 52px;
                             height: parent.height;
                             text <=> root.query;
-                            font-size: 13px;
+                            font-size: 14px;
                             color: Palette.text;
                             vertical-alignment: center;
                             single-line: true;
@@ -11012,7 +11012,7 @@ export component SettingsWindow inherits Window {
                             background: clear-settings-query-touch.has-hover
                                 ? Palette.veil-18 : transparent;
                             DrawnGlyph {
-                                kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                                kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                                 width: parent.width; height: parent.height;
                             }
                             clear-settings-query-touch := TouchArea {
@@ -11127,7 +11127,7 @@ export component SettingsWindow inherits Window {
                                     x: 40px;
                                     width: parent.width - 48px;
                                     text: category.label;
-                                    font-size: root.compact ? 12px : 13px;
+                                    font-size: root.compact ? 13px : 14px;
                                     font-weight: i == root.selected-page && !root.searching ? 600 : 400;
                                     color: i == root.selected-page && !root.searching ? Palette.on-accent : Palette.text;
                                     animate color { duration: root.settings-indicator-dur; easing: linear; }
@@ -11152,7 +11152,7 @@ export component SettingsWindow inherits Window {
                         text: root.lang-en
                             ? "Search covers every page."
                             : "La recherche couvre toutes les pages.";
-                        font-size: 11px;
+                        font-size: 12px;
                         color: Palette.text-secondary;
                         wrap: word-wrap;
                     }
@@ -11173,7 +11173,7 @@ export component SettingsWindow inherits Window {
                     accessible-label: root.page-title;
                     height: 30px;
                     text: root.page-title;
-                    font-size: 22px; font-weight: 700;
+                    font-size: 20px; font-weight: 700;
                     color: Palette.text;
                     vertical-alignment: center;
                     overflow: elide;
@@ -11218,16 +11218,16 @@ export component SettingsWindow inherits Window {
                             // l'estimation si la mesure est nulle.
                             height: item.header ? 36px
                                 : item.browse
-                                    ? (root.compact ? 60px : 64px)
+                                    ? (root.compact ? 64px : 68px)
                                         + max(16px, min(
                                             max(1, item.description-lines) * 16px,
                                             settings-desc.preferred-height))
                                     : item.description != ""
-                                        ? (root.compact ? 36px : 40px)
+                                        ? (root.compact ? 40px : 44px)
                                             + max(16px, min(
                                                 max(1, item.description-lines) * 16px,
                                                 settings-desc.preferred-height))
-                                        : (root.compact ? 36px : 40px);
+                                        : (root.compact ? 40px : 44px);
                             // Groupe continu façon IINA :
                             // fond interne peint jusqu'à la
                             // ligne précédente du groupe,
@@ -11268,7 +11268,7 @@ export component SettingsWindow inherits Window {
                                 x: 2px;
                                 width: parent.width - 4px;
                                 text: item.label;
-                                font-size: 12px; font-weight: 700;
+                                font-size: 14px; font-weight: 600;
                                 color: Palette.section-title;
                                 vertical-alignment: bottom;
                                 overflow: elide;
@@ -11280,9 +11280,9 @@ export component SettingsWindow inherits Window {
                                 width: parent.width
                                     - (item.browse ? 112px : 132px);
                                 height: item.browse || item.description != ""
-                                    ? 20px : parent.height;
+                                    ? 22px : parent.height;
                                 text: item.label;
-                                font-size: root.compact ? 12px : 13px;
+                                font-size: root.compact ? 13px : 14px;
                                 color: Palette.text;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -11290,7 +11290,7 @@ export component SettingsWindow inherits Window {
                             settings-desc := Text {
                                 accessible-role: none;
                                 x: 12px;
-                                y: 27px;
+                                y: 29px;
                                 width: parent.width
                                     - (item.browse ? 24px
                                         : item.kind == 2 ? 76px : 136px);
@@ -11298,7 +11298,7 @@ export component SettingsWindow inherits Window {
                                     max(1, item.description-lines) * 16px,
                                     self.preferred-height));
                                 text: item.description;
-                                font-size: 11px;
+                                font-size: 12px;
                                 color: Palette.text-secondary;
                                 wrap: word-wrap;
                                 overflow: elide;
@@ -11313,7 +11313,7 @@ export component SettingsWindow inherits Window {
                                     ? (root.lang-en ? "No folder chosen"
                                         : "Aucun dossier choisi")
                                     : item.value;
-                                font-size: root.compact ? 12px : 13px;
+                                font-size: root.compact ? 13px : 14px;
                                 color: Palette.text-soft;
                                 horizontal-alignment: item.browse
                                     ? left : right;
@@ -11396,7 +11396,7 @@ export component SettingsWindow inherits Window {
                                         accessible-role: none;
                                         text: root.lang-en
                                             ? "Browse…" : "Parcourir…";
-                                        font-size: 12px;
+                                        font-size: 14px;
                                         color: Palette.text;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
@@ -11432,7 +11432,7 @@ export component SettingsWindow inherits Window {
                                 text: root.lang-en
                                     ? "No matching setting"
                                     : "Aucun réglage correspondant";
-                                font-size: 13px;
+                                font-size: 14px;
                                 color: Palette.text-soft;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
@@ -11475,7 +11475,7 @@ export component SettingsWindow inherits Window {
                             accessible-role: none;
                             text: root.lang-en ? "Choose Pandia as default in Windows…"
                                                : "Choisir Pandia par défaut dans Windows…";
-                            font-size: 13px; font-weight: 600; color: Palette.on-accent;
+                            font-size: 14px; font-weight: 600; color: Palette.on-accent;
                             horizontal-alignment: center; vertical-alignment: center;
                             overflow: elide;
                         }
@@ -11496,7 +11496,7 @@ export component SettingsWindow inherits Window {
                         height: 28px;
                         text: root.lang-en ? "Opens Windows Settings > Default apps. Pandia never forces this choice."
                                           : "Ouvre Paramètres Windows > Applications par défaut. Pandia ne force jamais ce choix.";
-                        font-size: 10px; color: Palette.text-secondary; wrap: word-wrap;
+                        font-size: 12px; color: Palette.text-secondary; wrap: word-wrap;
                         horizontal-alignment: center; vertical-alignment: center;
                     }
                 }
@@ -11531,7 +11531,7 @@ export component SettingsWindow inherits Window {
                 height: 196px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: 14px;
+                border-radius: 13px;
                 background: Palette.surface-3;
                 border-width: 1px;
                 border-color: Palette.veil-18;
@@ -11542,7 +11542,7 @@ export component SettingsWindow inherits Window {
                         accessible-role: none;
                         height: 44px;
                         text: root.text-edit-label;
-                        font-size: 14px; font-weight: 700;
+                        font-size: 18px; font-weight: 600;
                         color: Palette.text;
                         wrap: word-wrap;
                         vertical-alignment: center;
@@ -11563,7 +11563,7 @@ export component SettingsWindow inherits Window {
                             width: parent.width - 20px;
                             height: parent.height;
                             text <=> root.text-edit-value;
-                            font-size: 13px;
+                            font-size: 14px;
                             color: Palette.text;
                             vertical-alignment: center;
                             single-line: true;
@@ -11586,7 +11586,7 @@ export component SettingsWindow inherits Window {
                             Text {
                                 accessible-role: none;
                                 text: root.lang-en ? "Cancel" : "Annuler";
-                                color: Palette.text; font-size: 13px;
+                                color: Palette.text; font-size: 14px;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -11612,7 +11612,7 @@ export component SettingsWindow inherits Window {
                             Text {
                                 accessible-role: none;
                                 text: root.lang-en ? "Confirm" : "Valider";
-                                color: Palette.on-accent; font-size: 13px; font-weight: 600;
+                                color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                             }
@@ -11730,7 +11730,7 @@ export component LogWindow inherits Window {
                 Text {
                     accessible-role: none;
                     text: root.lang-en ? "Log" : "Journal";
-                    font-size: 16px; font-weight: 700;
+                    font-size: 18px; font-weight: 600;
                     color: Palette.text;
                     vertical-alignment: center;
                 }
@@ -11749,7 +11749,7 @@ export component LogWindow inherits Window {
                         text: root.lang-en
                             ? "Search the log…"
                             : "Rechercher dans le journal…";
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text-secondary;
                         vertical-alignment: center;
                         overflow: elide;
@@ -11763,7 +11763,7 @@ export component LogWindow inherits Window {
                         width: parent.width - 52px;
                         height: parent.height;
                         text <=> root.query;
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text;
                         vertical-alignment: center;
                         single-line: true;
@@ -11789,7 +11789,7 @@ export component LogWindow inherits Window {
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
                         DrawnGlyph {
-                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                             width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
@@ -11921,7 +11921,7 @@ export component LogWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     text: root.empty-text;
-                    font-size: 13px;
+                    font-size: 14px;
                     color: Palette.text-secondary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -12105,7 +12105,7 @@ export component InspectorWindow inherits Window {
                 Text {
                     accessible-role: none;
                     text: root.lang-en ? "Inspector" : "Inspecteur";
-                    font-size: 16px; font-weight: 700;
+                    font-size: 18px; font-weight: 600;
                     color: Palette.text;
                     vertical-alignment: center;
                 }
@@ -12124,7 +12124,7 @@ export component InspectorWindow inherits Window {
                         text: root.lang-en
                             ? "Search the inspector…"
                             : "Rechercher dans l’inspecteur…";
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text-secondary;
                         vertical-alignment: center;
                         overflow: elide;
@@ -12139,7 +12139,7 @@ export component InspectorWindow inherits Window {
                         width: parent.width - 52px;
                         height: parent.height;
                         text <=> root.query;
-                        font-size: 13px;
+                        font-size: 14px;
                         color: Palette.text;
                         vertical-alignment: center;
                         single-line: true;
@@ -12171,7 +12171,7 @@ export component InspectorWindow inherits Window {
                         background: clear-query-touch.has-hover
                             ? Palette.veil-18 : transparent;
                         DrawnGlyph {
-                            kind: 0; glyph-color: Palette.text; glyph-size: 12px;
+                            kind: 0; glyph-color: Palette.text; glyph-size: 11px;
                             width: parent.width; height: parent.height;
                         }
                         clear-query-touch := TouchArea {
@@ -12216,7 +12216,7 @@ export component InspectorWindow inherits Window {
                     width: parent.width;
                     height: parent.height;
                     text: root.empty-text;
-                    font-size: 13px;
+                    font-size: 14px;
                     color: Palette.text-secondary;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -12251,7 +12251,7 @@ export component InspectorWindow inherits Window {
                                 x: 4px;
                                 width: parent.width - 8px;
                                 text: item.label;
-                                font-size: 13px;
+                                font-size: 14px;
                                 font-weight: 700;
                                 color: Palette.accent;
                                 vertical-alignment: bottom;
@@ -12263,7 +12263,7 @@ export component InspectorWindow inherits Window {
                                 x: 4px;
                                 width: 150px;
                                 text: item.label;
-                                font-size: 12px;
+                                font-size: 14px;
                                 color: Palette.text-secondary;
                                 vertical-alignment: center;
                                 overflow: elide;
@@ -12274,7 +12274,7 @@ export component InspectorWindow inherits Window {
                                 x: 166px;
                                 width: parent.width - 170px;
                                 text: item.header ? "" : item.value;
-                                font-size: 12px;
+                                font-size: 14px;
                                 color: Palette.text;
                                 vertical-alignment: center;
                                 wrap: word-wrap;
@@ -12422,14 +12422,14 @@ export component AboutWindow inherits Window {
                     ? "Version " + root.app-version
                     : "Version " + root.app-version;
                 text: "Version " + root.app-version;
-                font-size: 13px; font-weight: 600; color: Palette.accent;
+                font-size: 14px; font-weight: 600; color: Palette.accent;
                 horizontal-alignment: center;
             }
             Text {
                 accessible-role: text;
                 accessible-label: root.tagline;
                 text: root.tagline;
-                font-size: 13px; color: Palette.text-soft;
+                font-size: 12px; color: Palette.text-soft;
                 horizontal-alignment: center;
                 wrap: word-wrap;
             }
@@ -12488,7 +12488,7 @@ export component AboutWindow inherits Window {
                             accessible-item-count: root.lines.length + 1;
                             height: 24px;
                             text: line;
-                            font-size: 13px; color: Palette.text;
+                            font-size: 14px; color: Palette.text;
                             horizontal-alignment: center;
                             vertical-alignment: center;
                             overflow: elide;
@@ -12531,7 +12531,7 @@ export component AboutWindow inherits Window {
                                 accessible-item-count: root.notes.length;
                                 horizontal-stretch: 1;
                                 text: note;
-                                font-size: 13px; color: Palette.text-soft;
+                                font-size: 12px; color: Palette.text-soft;
                                 wrap: word-wrap;
                             }
                         }
@@ -12558,7 +12558,7 @@ export component AboutWindow inherits Window {
                 text: root.lang-en
                     ? "Esc or Ctrl+W: close · Left/Right: section"
                     : "Échap ou Ctrl+W : fermer · Gauche/Droite : section";
-                font-size: 11px; color: Palette.text-secondary;
+                font-size: 12px; color: Palette.text-secondary;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;

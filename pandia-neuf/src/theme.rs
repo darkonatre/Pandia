@@ -643,14 +643,15 @@ mod tests {
 
     #[test]
     fn echelle_typographique_stricte() {
-        // Échelle stricte refonte : texte 20/16/14/13/12/11/9,
-        // compact un cran sous (10/9/8), display 28/22,
+        // Fluent WinUI 3 : Body 14 (compact 13), Caption
+        // plancher 12, sous-titres 14, panneaux 16–20,
+        // accueil 28. Exceptions 9–10 graduations et
         // monogrammes décoratifs 72/44. Toute autre taille
         // littérale dans font-size est refusée, graisses
         // 400/600/700 seulement (pas de 500). Les tokens
         // Palette.font-* portent l'échelle, les expressions
         // root./min(/max( sont relues à leurs littéraux.
-        const TAILLES: [i64; 13] = [8, 9, 10, 11, 12, 13, 14, 16, 20, 22, 28, 44, 72];
+        const TAILLES: [i64; 10] = [9, 10, 12, 13, 14, 18, 20, 28, 44, 72];
         for (n, line) in UI.lines().enumerate() {
             if let Some(pos) = line.find("font-size:") {
                 let expr = &line[pos + "font-size:".len()..];
@@ -682,9 +683,9 @@ mod tests {
             }
         }
         for token in ["font-display: 28px", "font-title: 20px",
-                      "font-subtitle: 16px", "font-panel-title: 14px",
-                      "font-body: 13px", "font-row: 12px",
-                      "font-small: 11px", "font-micro: 9px"] {
+                      "font-subtitle: 14px", "font-panel-title: 18px",
+                      "font-body: 14px", "font-row: 14px",
+                      "font-small: 12px", "font-micro: 9px"] {
             assert!(UI.contains(token), "token typographique absent : {token}");
         }
     }

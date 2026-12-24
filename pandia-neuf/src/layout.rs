@@ -43,33 +43,33 @@ pub fn home_recent_track_w(row_w: f32) -> f32 {
 /// sur `compact-interface`, prouvées par les gardes source
 /// des tests ci-dessous. Coupé = actuel strictement inchangé
 /// (ligne 34 + espacement 2 = pas 36, onglets 32).
-pub const PANEL_ROW_H: f32 = 34.0;
+pub const PANEL_ROW_H: f32 = 36.0;
 pub const PANEL_ROW_SPACING: f32 = 2.0;
 pub const PANEL_ROW_PITCH: f32 = PANEL_ROW_H + PANEL_ROW_SPACING;
-pub const PANEL_ROW_FONT: f32 = 12.0;
-pub const PANEL_TAB_H: f32 = 32.0;
-pub const PANEL_TAB_FONT: f32 = 11.0;
-pub const PANEL_HEADER_H: f32 = 32.0;
-pub const PANEL_TITLE_FONT: f32 = 14.0;
-pub const PANEL_FOOTER_H: f32 = 30.0;
-pub const PANEL_FOOTER2_H: f32 = 34.0;
-pub const PANEL_FOOTER_FONT: f32 = 12.0;
+pub const PANEL_ROW_FONT: f32 = 14.0;
+pub const PANEL_TAB_H: f32 = 34.0;
+pub const PANEL_TAB_FONT: f32 = 14.0;
+pub const PANEL_HEADER_H: f32 = 36.0;
+pub const PANEL_TITLE_FONT: f32 = 18.0;
+pub const PANEL_FOOTER_H: f32 = 32.0;
+pub const PANEL_FOOTER2_H: f32 = 36.0;
+pub const PANEL_FOOTER_FONT: f32 = 14.0;
 pub const PANEL_HOVER_BTN: f32 = 28.0;
 pub const PANEL_PAD_X: f32 = 16.0;
 pub const PANEL_PAD_Y: f32 = 14.0;
 pub const PANEL_LAYOUT_SPACING: f32 = 10.0;
 
-pub const COMPACT_ROW_H: f32 = 28.0;
+pub const COMPACT_ROW_H: f32 = 30.0;
 pub const COMPACT_ROW_SPACING: f32 = 1.0;
 pub const COMPACT_ROW_PITCH: f32 = COMPACT_ROW_H + COMPACT_ROW_SPACING;
-pub const COMPACT_ROW_FONT: f32 = 11.0;
-pub const COMPACT_TAB_H: f32 = 26.0;
-pub const COMPACT_TAB_FONT: f32 = 10.0;
-pub const COMPACT_HEADER_H: f32 = 26.0;
-pub const COMPACT_TITLE_FONT: f32 = 13.0;
-pub const COMPACT_FOOTER_H: f32 = 26.0;
-pub const COMPACT_FOOTER2_H: f32 = 28.0;
-pub const COMPACT_FOOTER_FONT: f32 = 11.0;
+pub const COMPACT_ROW_FONT: f32 = 13.0;
+pub const COMPACT_TAB_H: f32 = 28.0;
+pub const COMPACT_TAB_FONT: f32 = 13.0;
+pub const COMPACT_HEADER_H: f32 = 30.0;
+pub const COMPACT_TITLE_FONT: f32 = 14.0;
+pub const COMPACT_FOOTER_H: f32 = 28.0;
+pub const COMPACT_FOOTER2_H: f32 = 30.0;
+pub const COMPACT_FOOTER_FONT: f32 = 13.0;
 pub const COMPACT_HOVER_BTN: f32 = 24.0;
 pub const COMPACT_PAD_X: f32 = 12.0;
 pub const COMPACT_PAD_Y: f32 = 10.0;
@@ -534,9 +534,9 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_pad_bottom: 5.0,
             osc_dock_seek_y: 11.0,
             menu_bar_h: 32.0,
-            menu_bar_font: 11.0,
-            menu_row_h: 22.0,
-            menu_row_font: 12.0,
+            menu_bar_font: 13.0,
+            menu_row_h: 24.0,
+            menu_row_font: 13.0,
             music_bottom_h: 88.0,
             music_seek_y: 66.0,
             osd_pill_min_h: 36.0,
@@ -555,9 +555,9 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_pad_bottom: 8.0,
             osc_dock_seek_y: 14.0,
             menu_bar_h: 36.0,
-            menu_bar_font: 12.0,
-            menu_row_h: 24.0,
-            menu_row_font: 13.0,
+            menu_bar_font: 14.0,
+            menu_row_h: 28.0,
+            menu_row_font: 14.0,
             music_bottom_h: 96.0,
             music_seek_y: 72.0,
             osd_pill_min_h: 40.0,
@@ -2175,12 +2175,12 @@ mod tests {
     #[test]
     fn densite_compacte_coherente_et_normale_inchangee() {
         let normal = panel_density(false);
-        assert_eq!(normal.row_h, 34.0);
-        assert_eq!(normal.row_pitch, 36.0, "actuel inchangé");
-        assert_eq!(normal.tab_h, 32.0);
+        assert_eq!(normal.row_h, 36.0);
+        assert_eq!(normal.row_pitch, 38.0, "Body 14 Fluent");
+        assert_eq!(normal.tab_h, 34.0);
         let compact = panel_density(true);
-        assert_eq!(compact.row_h, 28.0);
-        assert_eq!(compact.row_pitch, 29.0);
+        assert_eq!(compact.row_h, 30.0);
+        assert_eq!(compact.row_pitch, 31.0);
         // Pas = hauteur + espacement des deux côtés, et
         // tout est réellement resserré, pas un seul champ.
         for d in [normal, compact] {
@@ -2210,10 +2210,10 @@ mod tests {
         assert_eq!(normal.osc_row_y, 14.0);
         assert_eq!(normal.osc_dock_row_y, 7.0);
         assert_eq!(normal.menu_bar_h, 36.0);
-        assert_eq!(normal.menu_row_h, 24.0);
+        assert_eq!(normal.menu_row_h, 28.0);
         assert_eq!(normal.osc_top_y(), 36.0);
-        assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
-        assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 24.0 + 18.0);
+        assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 28.0);
+        assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 28.0 + 18.0);
         // Largeur continue, aucune rupture de seuil :
         // carré musique 300, fenêtre étroite, plein écran.
         assert_eq!(ChromeDensity::menu_panel_w(300.0), 276.0);
@@ -2242,7 +2242,7 @@ mod tests {
         assert!(compact.menu_row_h < normal.menu_row_h);
         assert!(compact.menu_row_font < normal.menu_row_font);
         assert_eq!(compact.osc_top_y(), 32.0);
-        assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 22.0);
+        assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
         assert_eq!(compact.osc_seek_y(), 42.0);
         // Zone basse musique permanente 96 → 88 en
         // compact, progression 72 → 66, marge basse
@@ -2335,8 +2335,8 @@ mod tests {
         // (audit 23 déc. 2026) et réserve de barre
         // alignée sur le bouton élargi.
         assert!(ui.contains("text: \"Menu\";"));
-        assert!(ui.contains("width: 92px * root.k; height: 32px * root.k;"));
-        assert!(ui.contains("property <length> menus-end-w: 112px * root.k;"));
+        assert!(ui.contains("width: 96px * root.k; height: 32px * root.k;"));
+        assert!(ui.contains("property <length> menus-end-w: 116px * root.k;"));
         assert!(ui.contains("root.title-in-bar"));
     }
 
@@ -2369,7 +2369,7 @@ mod tests {
             // MenuPanel reçoit la densité, lignes et en-tête
             // resserrés, hauteur dérivée jamais recopiée.
             "in property <bool> compact: false;",
-            "property <length> row-h: root.compact ? 22px : 24px;",
+            "property <length> row-h: root.compact ? 24px : 28px;",
             "height: min(root.panel-max-height, 12px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);",
             "content-height: root.open ? (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px : 0px;",
             "compact: root.compact-interface;",
@@ -2474,9 +2474,9 @@ mod tests {
         ] {
             assert!(ui.contains(requis), "finition OSC/OSD absente : {requis}");
         }
-        // Vitesse 10 masquée à 1x, temps mono 11.
+        // Vitesse masquée à 1x, temps Caption 12.
         assert!(ui.contains("visible: root.title-in-bar && root.speed != 1.0;"));
-        assert_eq!(ui.matches("font-size: 11px * root.k;").count() >= 2, true);
+        assert_eq!(ui.matches("font-size: 12px * root.k;").count() >= 2, true);
         // Plus aucun plafond volume 130 en dur dans l'UI.
         assert!(!ui.contains("min(130,"));
         assert!(main.contains("app.set_volume_max(max_volume(prefs) as f32);"));
@@ -2771,12 +2771,12 @@ mod tests {
         for requis in [
             "in-out property <bool> edge-to-edge: true;",
             "in-out property <bool> compact-interface: false;",
-            "property <length> panel-row-h: root.compact-interface ? 28px : 34px;",
+            "property <length> panel-row-h: root.compact-interface ? 30px : 36px;",
             "property <length> panel-row-spacing: root.compact-interface ? 1px : 2px;",
             "property <length> panel-row-pitch: root.panel-row-h + root.panel-row-spacing;",
-            "property <length> panel-row-font: root.compact-interface ? Palette.font-small : Palette.font-row;",
-            "property <length> panel-tab-h: root.compact-interface ? 26px : 32px;",
-            "property <length> panel-tab-font: root.compact-interface ? 10px : Palette.font-small;",
+            "property <length> panel-row-font: root.compact-interface ? 13px : Palette.font-row;",
+            "property <length> panel-tab-h: root.compact-interface ? 28px : 34px;",
+            "property <length> panel-tab-font: root.compact-interface ? 13px : Palette.font-body;",
             // Sidebars sous le chrome du haut, onglets jamais
             // coupés par titre + menus (tests écran 22 déc.).
             "property <length> sidebar-top-y: root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible",
@@ -3339,7 +3339,7 @@ mod tests {
             "root.compact-interface ? 36px : 44px",
             "root.compact-interface ? 10px : 12px",
             "root.compact-interface ? 46px : 56px",
-            "root.compact-interface ? 12px : 13px",
+            "root.compact-interface ? 13px : 14px",
             "function card-first(tab: int, index: int, count: int) -> bool",
             "function card-last(tab: int, index: int, count: int) -> bool",
             "function card-title(tab: int, index: int, count: int, lang-en: bool) -> string",
@@ -3433,19 +3433,19 @@ mod tests {
     #[test]
     fn densite_adaptative_playlist_bornee() {
         // 3 éléments en plein écran : plafond atteint,
-        // lignes 48 écart 9, réserve gardée, vide réduit
+        // lignes 50 écart 9, réserve gardée, vide réduit
         // sans look étiré (capture 23 déc. 15 h).
         let (row_h, spacing, pitch) =
             playlist_adaptive_density(934.0, 3, false);
-        assert_eq!((row_h, spacing, pitch), (48.0, 9.0, 57.0));
+        assert_eq!((row_h, spacing, pitch), (50.0, 9.0, 59.0));
         assert!(3.0 * row_h + 2.0 * spacing
             + PLAYLIST_ADAPTIVE_RESERVE <= 934.0);
         // Compact borné aussi, jamais au-delà.
         assert_eq!(
             playlist_adaptive_density(4000.0, 3, true),
-            (38.0, 6.0, 44.0)
+            (40.0, 6.0, 46.0)
         );
-        // Compact trop plein : repli 28/1, jamais 34/2.
+        // Compact trop plein : repli 30/1, jamais 36/2.
         assert_eq!(
             playlist_adaptive_density(300.0, 20, true),
             (COMPACT_ROW_H, COMPACT_ROW_SPACING, COMPACT_ROW_PITCH)
@@ -3530,14 +3530,14 @@ mod tests {
             .replace("\r\n", "\n");
         for needle in [
             "Math.floor((i - (root.resume-label",
-            "text: root.resume-shown; font-size: 13px; font-weight: 600; color: Palette.on-accent;",
+            "text: root.resume-shown; font-size: 14px; font-weight: 600; color: Palette.on-accent;",
             "x: parent.width * 0.52; width: parent.width * 0.48;",
             "if !root.home-large && row.progress >= 0",
         ] {
             assert!(ui.contains(needle), "garde source absente : {needle}");
         }
         assert!(!ui.contains(
-            "visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown; font-size: 13px; font-weight: 600"));
+            "visible: !root.home-large; x: 12px; width: parent.width - 24px; text: root.resume-shown; font-size: 14px; font-weight: 600"));
     }
 
     #[test]

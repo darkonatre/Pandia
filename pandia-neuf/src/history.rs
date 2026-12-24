@@ -2721,7 +2721,7 @@ mod tests {
             "app.get_panel_viewport_h()",
             "pandia_neuf::layout::panel_density(app.get_compact_interface())",
             "app.get_recent_viewport_h()",
-            "pandia_neuf::history::HOME_RECENT_ROW_H",
+            "app.get_recent_row_pitch(),",
             "poll_home_thumbnails(&app, &history, &prefs);",
             "enqueue_home_thumbs(home_jobs);",
         ] {

@@ -4614,15 +4614,25 @@ export component App inherits Window {
     // OSC dockée haut : chrome permanent, sinon trou de
     // 68 × k au-dessus de la barre dockée. Modèle pur
     // layout::top_chrome_visible, même formule ici.
-    property <bool> fs-chrome-revealed: false;
-    changed fullscreen => { root.fs-chrome-revealed = false; }
+    property <bool> top-chrome-revealed: false;
+    changed fullscreen => { root.top-chrome-revealed = false; }
+    // Lecture maximisée ou plein écran façon IINA : le
+    // chrome haut disparaît pendant le film, révélé au
+    // bord haut, par un menu de famille ou OSC dockée
+    // haut ; la pause le ramène en fenêtre maximisée
+    // (Menu et boutons Windows retrouvables sans geste
+    // secret), le plein écran garde son repos masqué.
+    // Fenêtre normale : barre opaque permanente, glisser
+    // et redimensionner intacts. Modèle pur
+    // layout::top_chrome_visible, même formule ici.
     property <bool> top-chrome-visible: root.chrome-wanted
-        && (root.fullscreen && root.has-media
-                && !root.music-mode && !root.mini-mode
-            ? (root.fs-chrome-revealed
+        && (root.has-media && !root.music-mode && !root.mini-mode
+                && (root.fullscreen
+                    || (root.window-maximized && !root.paused))
+            ? (root.top-chrome-revealed
                 || (root.menu-open && !root.menu-context)
                 || root.osc-position == 2)
-            : (root.osc-visible || !root.has-media
+            : (root.osc-visible || !root.has-media || root.paused
                 || root.osc-position == 2));
     // Titre défilant façon IINA (cahier §8) : 0..1 en aller-
     // retour lent, seulement si le titre dépasse la zone
@@ -4711,16 +4721,25 @@ export component App inherits Window {
     // pas de page visible (history::page_step).
     out property <length> recent-viewport-h:
         recent-flick.height;
+    // Pas de rangée réel publié pour PageHaut/PageBas :
+    // pitch cartes en grande fenêtre, ligne 32 sinon.
+    out property <length> recent-row-pitch:
+        root.home-large ? root.recent-card-pitch : 32px;
     // Sélection clavier toujours visible : défilement
     // minimal instantané, comme les menus natifs.
     changed recent-selected => {
         if (!root.has-media && root.recent-selected >= 0) {
-            let top = root.home-large ? (root.recent-selected / 4) * 208px : root.recent-selected * 32px;
+            let top = root.home-large
+                ? Math.floor(max(0, root.recent-selected
+                    - (root.resume-label != "" ? 1 : 0)) / 4)
+                    * root.recent-card-pitch
+                : root.recent-selected * 32px;
+            let row-h = root.home-large ? root.recent-card-h : 32px;
             if (top < -recent-flick.content-y) {
                 recent-flick.scroll-to({ x: 0px, y: top }, ScrollBehavior.instant);
-            } else if (top + (root.home-large ? 196px : 32px) > -recent-flick.content-y + recent-flick.height) {
+            } else if (top + row-h > -recent-flick.content-y + recent-flick.height) {
                 recent-flick.scroll-to(
-                    { x: 0px, y: top + (root.home-large ? 196px : 32px) - recent-flick.height },
+                    { x: 0px, y: top + row-h - recent-flick.height },
                     ScrollBehavior.instant);
             }
         }
@@ -4734,9 +4753,17 @@ export component App inherits Window {
     in-out property <bool> resume-has-image: false;
     out property <bool> home-large: root.width >= 1100px && root.height >= 700px;
     out property <int> recent-columns: root.home-large ? 4 : 1;
-    property <length> home-col-w: max(0px, min(root.width - (root.home-large ? 96px : 64px), root.home-large ? 1180px : 760px));
+    // Grande fenêtre : colonne 1360, cartes image
+    // quasi 16:9 qui grandissent avec la colonne
+    // (conseil 24 déc. : remplir sans gonfler, aucun
+    // contenu inventé) ; au seuil 1100, image 126 et
+    // carte 210, une rangée + reprise tiennent.
+    property <length> home-col-w: max(0px, min(root.width - (root.home-large ? 96px : 64px), root.home-large ? 1360px : 760px));
     property <length> recent-card-w: (root.home-col-w - 36px) / 4;
-    property <length> recent-card-h: 196px;
+    property <length> recent-image-h: min(172px, root.recent-card-w * 0.52);
+    property <length> recent-card-h: root.recent-image-h + 84px;
+    property <length> recent-card-pitch: root.recent-card-h + 12px;
+    property <length> resume-card-h: max(210px, min(240px, root.home-col-w * 0.176));
     in-out property <bool> url-open: false;
     // Deux sidebars simultanées façon IINA : emplacement
     // Playlist/Chapitres (1) et emplacement famille
@@ -5012,7 +5039,7 @@ export component App inherits Window {
     // Plein écran chrome masqué : sidebar pleine hauteur,
     // aucun trou noir au-dessus des onglets ; chrome
     // révélé, elle redescend sous lui, onglets visibles.
-    property <length> sidebar-top-y: root.fullscreen && !root.top-chrome-visible
+    property <length> sidebar-top-y: root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible
         ? 0px : root.menu-bar-h;
     property <length> osc-row-y: (root.compact-interface ? 10px : 14px) * root.k;
     // Rangée transport flottante 24 (boutons relevés),
@@ -5194,7 +5221,7 @@ export component App inherits Window {
         ? (root.chrome-wanted ? 44px : 8px) * root.k
         : root.osc-position == 2
             ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-            : root.fullscreen && !root.top-chrome-visible
+            : root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible
                 ? 8px * root.k
                 : root.osc-top-y + 8px * root.k)
         + (root.update-banner-wanted && root.has-media
@@ -5221,7 +5248,7 @@ export component App inherits Window {
         y: root.music-mode || root.mini-mode ? 8px * root.k
             : root.osc-position == 2
                 ? root.osc-top-y + root.osc-dock-h + 10px * root.k
-                : root.fullscreen && !root.top-chrome-visible
+                : root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible
                     ? 8px * root.k
                     : root.osc-top-y + 8px * root.k;
         version: root.update-banner-version-shown;
@@ -5460,7 +5487,7 @@ export component App inherits Window {
         if (root.playlist-open) {
             root.playlist-shown = true;
             root.music-chrome-revealed = false;
-            root.fs-chrome-revealed = false;
+            root.top-chrome-revealed = false;
             if (root.music-mode) {
                 root.music-list-shown = true;
                 root.music-list-slide = 1;
@@ -5474,7 +5501,7 @@ export component App inherits Window {
         if (root.settings-panel != 0) {
             root.settings-shown = true;
             root.music-chrome-revealed = false;
-            root.fs-chrome-revealed = false;
+            root.top-chrome-revealed = false;
         } else {
             settings-hide-timer.running = true;
         }
@@ -6217,9 +6244,9 @@ export component App inherits Window {
                 parent.height - root.menu-bar-h - 48px,
                 68px + (root.update-banner-wanted && !root.has-media
                     ? 92px : 0px)
-                + (root.resume-label != "" ? (root.home-large ? 210px : 36px) : 0px)
+                + (root.resume-label != "" ? (root.home-large ? root.resume-card-h : 36px) : 0px)
                 + 16px
-                + min(root.home-large ? (((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * 208px : root.recent-rows.length * 32px, root.home-large ? 416px : 320px)
+                + min(root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch : root.recent-rows.length * 32px, root.home-large ? root.recent-card-pitch * 2 : 320px)
                 + 60px));
             y: root.menu-bar-h + max(24px,
                 (parent.height - root.menu-bar-h - self.height) / 2);
@@ -6290,7 +6317,7 @@ export component App inherits Window {
             }
             Rectangle {
                 visible: root.resume-a11y-shown;
-                height: root.resume-label != "" ? (root.home-large ? 210px : 36px) : 0px; border-radius: root.home-large ? 16px : 8px;
+                height: root.resume-label != "" ? (root.home-large ? root.resume-card-h : 36px) : 0px; border-radius: root.home-large ? 16px : 8px;
                 opacity: root.resume-label != "" ? 1 : 0;
                             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
                 background: root.home-large ? Palette.surface-3 : resume-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
@@ -6355,12 +6382,12 @@ export component App inherits Window {
                 accessible-item-count: root.recent-rows.length;
                 vertical-stretch: 1;
                 interactive: !root.has-media;
-                content-height: root.has-media ? 0px : root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * 208px : root.recent-rows.length * 32px;
+                content-height: root.has-media ? 0px : root.home-large ? Math.floor(((root.recent-rows.length - (root.resume-label != "" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch : root.recent-rows.length * 32px;
                 Rectangle {
                     height: parent.content-height;
                     for row[i] in root.recent-rows: Rectangle {
                         x: root.home-large ? Math.mod(i - (root.resume-label != "" ? 1 : 0), 4) * (root.recent-card-w + 12px) : 0px;
-                        y: root.home-large ? Math.floor((i - (root.resume-label != "" ? 1 : 0)) / 4) * 208px : i * 32px;
+                        y: root.home-large ? Math.floor((i - (root.resume-label != "" ? 1 : 0)) / 4) * root.recent-card-pitch : i * 32px;
                         visible: !(root.home-large && root.resume-label != "" && i == 0);
                         width: root.home-large ? root.recent-card-w : parent.width;
                         height: root.home-large ? root.recent-card-h : 32px; border-radius: root.home-large ? 12px : 4px;
@@ -6391,7 +6418,7 @@ export component App inherits Window {
                         }
                         if root.home-large: Rectangle {
                             accessible-role: none;
-                            x: 0px; y: 0px; width: parent.width; height: 112px;
+                            x: 0px; y: 0px; width: parent.width; height: root.recent-image-h;
                             background: Palette.veil-08;
                             if row.has-image: Image {
                                 accessible-role: none;
@@ -6407,7 +6434,7 @@ export component App inherits Window {
                             }
                         }
                         if root.home-large: VerticalLayout {
-                            x: 12px; y: 122px; width: parent.width - 24px; height: 66px; spacing: 4px;
+                            x: 12px; y: root.recent-image-h + 10px; width: parent.width - 24px; height: 66px; spacing: 4px;
                             Text { accessible-role: none; text: row.title; font-size: 14px; font-weight: 600; color: Palette.text; overflow: elide; }
                             Text { accessible-role: none; text: row.detail; font-size: 12px; color: Palette.text-secondary; overflow: elide; }
                         }
@@ -6733,9 +6760,11 @@ export component App inherits Window {
         // révélé, titre et menus (au-dessus) reprennent
         // leurs bandes.
         y: root.music-mode || root.mini-mode || root.fullscreen
+                || root.window-maximized
             ? 0px : 40px * root.k;
         width: parent.width;
         height: root.music-mode || root.mini-mode || root.fullscreen
+                || root.window-maximized
             ? parent.height
             : parent.height - 40px * root.k;
         pointer-event(event) => {
@@ -6766,14 +6795,14 @@ export component App inherits Window {
             }
             // Plein écran film : mêmes seuils, état séparé
             // (layout::top_chrome_reveal_update).
-            if (root.fullscreen && !root.music-mode
-                    && !root.mini-mode
+            if ((root.fullscreen || root.window-maximized)
+                    && !root.music-mode && !root.mini-mode
                     && self.mouse-y <= 8px * root.k) {
-                root.fs-chrome-revealed = true;
-            } else if (root.fullscreen && !root.music-mode
-                    && !root.mini-mode
+                root.top-chrome-revealed = true;
+            } else if ((root.fullscreen || root.window-maximized)
+                    && !root.music-mode && !root.mini-mode
                     && self.mouse-y > 76px * root.k) {
-                root.fs-chrome-revealed = false;
+                root.top-chrome-revealed = false;
             }
             root.pointer-activity();
         }
@@ -8390,10 +8419,10 @@ export component App inherits Window {
             // chrome : révélation retirée dès maintenant,
             // la fermeture du menu masque aussitôt le haut
             // plein écran sans attendre un autre mouvement.
-            if (root.fullscreen && !root.music-mode
-                    && !root.mini-mode
+            if ((root.fullscreen || root.window-maximized)
+                    && !root.music-mode && !root.mini-mode
                     && self.mouse-y > 76px * root.k) {
-                root.fs-chrome-revealed = false;
+                root.top-chrome-revealed = false;
             }
             root.pointer-activity();
         }

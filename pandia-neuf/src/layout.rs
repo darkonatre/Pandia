@@ -715,27 +715,29 @@ pub fn music_chrome_reveal_update(revealed: bool, mouse_y: f32, k: f32) -> bool 
     }
 }
 
-/// Chrome du haut plein écran film (tests écran 22 déc.
-/// 2026 : titre + menus + horloge visibles dès que l'OSC
-/// l'était, écran noté 8,7/10). Façon IINA/macOS : au
-/// repos, rien du haut sur le film même OSC visible ;
-/// bord haut révélé ou menu de famille ouvert = chrome
-/// là. Exception OSC dockée haut (position 2) : chrome
-/// permanent, sinon trou au-dessus de la barre dockée.
-/// Hors plein écran, comportement historique inchangé :
-/// chrome suit l'OSC, l'accueil et la dockée haute.
-/// Musique/mini gardent leur propre révélation
-/// (`music_chrome_wanted` via `chrome_wanted` côté
+/// Chrome du haut en lecture (tests écran 22-24 déc.
+/// 2026, conseil 24 déc. : barre opaque gardée en
+/// fenêtre normale, immersion en maximisé). Plein
+/// écran film : masqué au repos même OSC visible et
+/// même en pause, révélé au bord haut, menu de famille
+/// ou OSC dockée haut. Fenêtre maximisée en lecture :
+/// même masquage, mais la pause ramène le chrome
+/// (Menu et boutons Windows sans geste secret).
+/// Fenêtre normale et accueil : chrome suit l'OSC, la
+/// pause et l'absence de média. Musique/mini gardent
+/// leur propre révélation (`chrome_wanted` côté
 /// Slint, passé ici en paramètre). Même formule en
 /// Slint (`top-chrome-visible`), garde source à l'appui.
 #[allow(clippy::too_many_arguments)]
 pub fn top_chrome_visible(
     chrome_wanted: bool,
     fullscreen: bool,
+    maximized: bool,
+    paused: bool,
     has_media: bool,
     music_mode: bool,
     mini_mode: bool,
-    fs_revealed: bool,
+    revealed: bool,
     menu_family_open: bool,
     osc_visible: bool,
     osc_position: i32,
@@ -743,10 +745,12 @@ pub fn top_chrome_visible(
     if !chrome_wanted {
         return false;
     }
-    if fullscreen && has_media && !music_mode && !mini_mode {
-        fs_revealed || menu_family_open || osc_position == 2
+    if has_media && !music_mode && !mini_mode
+        && (fullscreen || (maximized && !paused))
+    {
+        revealed || menu_family_open || osc_position == 2
     } else {
-        osc_visible || !has_media || osc_position == 2
+        osc_visible || !has_media || paused || osc_position == 2
     }
 }
 
@@ -2304,7 +2308,7 @@ mod tests {
         // Accueil centré verticalement, borné au
         // contenu (retest plein écran : grand vide bas).
         assert!(ui.contains(
-            "root.home-large ? 416px : 320px"));
+            "root.home-large ? root.recent-card-pitch * 2 : 320px"));
         assert!(ui.contains(
             "(parent.height - root.menu-bar-h - self.height) / 2"));
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -2519,33 +2523,46 @@ mod tests {
     #[test]
     fn chrome_plein_ecran_masque_sauf_bord_haut() {
         // Plein écran film au repos : masqué même OSC
-        // visible (défaut tests écran 22 déc. 2026).
+        // visible et même en pause (inchangé).
         assert!(!top_chrome_visible(
-            true, true, true, false, false, false, false, true, 0));
+            true, true, false, false, true, false, false, false, false, true, 0));
+        assert!(!top_chrome_visible(
+            true, true, false, true, true, false, false, false, false, true, 0));
         // Bord haut révélé ou menu de famille : là.
         assert!(top_chrome_visible(
-            true, true, true, false, false, true, false, false, 0));
+            true, true, false, false, true, false, false, true, false, false, 0));
         assert!(top_chrome_visible(
-            true, true, true, false, false, false, true, false, 0));
+            true, true, false, false, true, false, false, false, true, false, 0));
         // Dockée haut : permanent, pas de trou au-dessus.
         assert!(top_chrome_visible(
-            true, true, true, false, false, false, false, false, 2));
-        // Hors plein écran : historique, suit l'OSC.
-        assert!(top_chrome_visible(
-            true, false, true, false, false, false, false, true, 0));
+            true, true, false, false, true, false, false, false, false, false, 2));
+        // Maximisé en lecture : masqué au repos même OSC
+        // visible, révélé au bord haut, pause = chrome là.
         assert!(!top_chrome_visible(
-            true, false, true, false, false, false, false, false, 0));
-        // Accueil : menus là même sans OSC.
+            true, false, true, false, true, false, false, false, false, true, 0));
         assert!(top_chrome_visible(
-            true, false, false, false, false, false, false, false, 0));
+            true, false, true, false, true, false, false, true, false, false, 0));
+        assert!(top_chrome_visible(
+            true, false, true, true, true, false, false, false, false, false, 0));
+        // Fenêtre normale en lecture : historique, suit
+        // l'OSC, pause force le chrome.
+        assert!(top_chrome_visible(
+            true, false, false, false, true, false, false, false, false, true, 0));
+        assert!(!top_chrome_visible(
+            true, false, false, false, true, false, false, false, false, false, 0));
+        assert!(top_chrome_visible(
+            true, false, false, true, true, false, false, false, false, false, 0));
+        // Accueil maximisé : menus là même sans OSC.
+        assert!(top_chrome_visible(
+            true, false, true, true, false, false, false, false, false, false, 0));
         // Musique/mini non révélés : chrome-wanted faux
         // tranche avant tout, même plein écran.
         assert!(!top_chrome_visible(
-            false, true, true, true, false, true, true, true, 2));
+            false, true, true, false, true, true, false, true, true, true, 2));
         // Musique révélée : formule historique, pas la
-        // branche plein écran film.
+        // branche film maximisé.
         assert!(top_chrome_visible(
-            true, true, true, true, false, false, false, true, 0));
+            true, false, true, false, true, true, false, false, false, true, 0));
         // Mêmes seuils de révélation que la musique.
         assert!(top_chrome_reveal_update(false, 8.0, 1.0));
         assert!(!top_chrome_reveal_update(false, 8.1, 1.0));
@@ -2565,10 +2582,15 @@ mod tests {
             "root.music-chrome-revealed = false;",
             "property <bool> top-chrome-visible: root.chrome-wanted",
             "property <bool> menu-bar-wanted: root.top-chrome-visible;",
-            "property <bool> fs-chrome-revealed: false;",
+            "property <bool> top-chrome-revealed: false;",
+            "root.window-maximized && !root.paused",
+            "root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible",
+            "property <length> recent-card-pitch: root.recent-card-h + 12px;",
+            "Math.floor(((root.recent-rows.length - (root.resume-label != \"\" ? 1 : 0)) + 3) / 4) * root.recent-card-pitch",
+            "out property <length> recent-row-pitch:",
             "property <bool> top-chrome-visible: root.chrome-wanted",
-            "root.fs-chrome-revealed = true;",
-            "root.fs-chrome-revealed = false;",
+            "root.top-chrome-revealed = true;",
+            "root.top-chrome-revealed = false;",
             "opacity: root.top-chrome-visible ? 1 : 0;",
             "enabled: root.top-chrome-visible;",
             "opacity: root.title-wanted ? 1 : 0;",
@@ -2576,6 +2598,7 @@ mod tests {
             "if (root.playlist-open) {",
             "if (root.settings-panel != 0) {",
             "y: root.music-mode || root.mini-mode || root.fullscreen",
+            "|| root.window-maximized",
             "height: root.music-mode || root.mini-mode || root.fullscreen",
             "&& self.mouse-y > 76px * root.k) {",
             "if ((root.music-mode || root.mini-mode)",
@@ -2756,7 +2779,7 @@ mod tests {
             "property <length> panel-tab-font: root.compact-interface ? 10px : 11px;",
             // Sidebars sous le chrome du haut, onglets jamais
             // coupés par titre + menus (tests écran 22 déc.).
-            "property <length> sidebar-top-y: root.fullscreen && !root.top-chrome-visible",
+            "property <length> sidebar-top-y: root.has-media && !root.music-mode && !root.mini-mode && !root.top-chrome-visible",
             "? 0px : root.menu-bar-h;",
             ": root.sidebar-top-y;",
             "panel-y: root.sidebar-top-y;",

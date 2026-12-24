@@ -16,8 +16,9 @@
 //! 3. raccourcis personnalisables des Réglages (8 actions) ;
 //! 4. touches simples intégrées (flèches, lettres…).
 //! Alt seul ne déclenche que les raccourcis personnalisés
-//! explicites ; AltGr (Ctrl+Alt) ne déclenche rien (sauf
-//! [ et ] vitesse, qui l'exigent sur AZERTY).
+//! explicites ; AltGr (Ctrl+Alt) ne déclenche rien, sauf
+//! [ et ] vitesse (exigés sur AZERTY) et les bouclages
+//! de pistes façon Nami Ctrl+Alt+V/S/A.
 
 /// Touche nommée ou caractère unique, normalisée.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -408,10 +409,19 @@ pub fn resolve(event: &KeyEvent, custom: &CustomShortcuts) -> Option<&'static st
     if event.ctrl {
         if event.alt {
             // AltGr tape des caractères : rien, sauf [ et ]
-            // vitesse, qui exigent AltGr sur AZERTY.
+            // vitesse (exigés sur AZERTY) et les bouclages
+            // de pistes façon Nami Ctrl+Alt+V/S/A, sans Maj.
+            // Sur AZERTY, AltGr+A tape « æ » : les deux
+            // formes valent bouclage audio, comme les formes
+            // de la rangée chiffres pour les tailles.
             return match key {
                 Key::Char('[') => Some("speed-down"),
                 Key::Char(']') => Some("speed-up"),
+                Key::Char('v') if !event.shift => Some("cycle-video"),
+                Key::Char('s') if !event.shift => Some("cycle-sub"),
+                Key::Char('a' | 'æ') if !event.shift => {
+                    Some("cycle-audio")
+                }
                 _ => None,
             };
         }
@@ -637,11 +647,29 @@ mod tests {
         assert_eq!(resolve(&e, &c), Some("favorite-current"));
         e.repeat = true;
         assert_eq!(resolve(&e, &c), None);
-        // AltGr+D : rien, comme tout Ctrl+Alt hors [ ].
+        // AltGr+D : rien, comme tout Ctrl+Alt hors [ ] et
+        // bouclages de pistes façon Nami.
         let mut e = ev("d");
         e.ctrl = true;
         e.alt = true;
         assert_eq!(resolve(&e, &c), None);
+        // Bouclages de pistes Ctrl+Alt+V/S/A façon Nami,
+        // forme AZERTY « æ » pour l'audio, Maj refusée,
+        // Ctrl+V coller et Ctrl+S capture intacts.
+        for (key, action) in [
+            ("v", "cycle-video"), ("s", "cycle-sub"),
+            ("a", "cycle-audio"), ("æ", "cycle-audio"),
+        ] {
+            let mut e = ev(key);
+            e.ctrl = true;
+            e.alt = true;
+            assert_eq!(resolve(&e, &c), Some(action), "{key}");
+            e.shift = true;
+            assert_eq!(resolve(&e, &c), None, "Maj+{key}");
+        }
+        let mut e = ev("v");
+        e.ctrl = true;
+        assert_eq!(resolve(&e, &c), Some("paste"));
         // Ctrl inconnu : rien (pas de repli sur la lettre).
         let mut e = ev("x");
         e.ctrl = true;

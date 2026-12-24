@@ -6623,6 +6623,84 @@ fn capture_selected_track(
     save_track_choice(store, path, kind, choice);
 }
 
+/// Bouclage de pistes au clavier façon Nami
+/// (Ctrl+Alt+V/S/A) : même commande libmpv `cycle` que
+/// Nami, choix audio/sous-titres mémorisé pour le fichier
+/// comme une sélection au menu, notice nommant la piste
+/// devenue active (ou « aucune »). La vidéo n'a pas de
+/// choix mémorisé, comme chez Nami.
+fn cycle_track_keyboard(
+    app: &App,
+    player: &Rc<RefCell<Option<Mpv>>>,
+    store: &Rc<RefCell<TrackChoices>>,
+    path: &str,
+    action: &str,
+) {
+    let (cycle, property, kind, label_fr, label_en) = match action {
+        "cycle-video" => ("video", "vid", None, "Piste vidéo", "Video track"),
+        "cycle-audio" => (
+            "audio", "aid", Some(TrackKind::Audio),
+            "Piste audio", "Audio track",
+        ),
+        _ => (
+            "sub", "sid", Some(TrackKind::Subtitle),
+            "Sous-titres", "Subtitles",
+        ),
+    };
+    let lang_en = app.get_lang_en();
+    let player_ref = player.borrow();
+    let Some(m) = player_ref.as_ref() else {
+        app.set_notice(video_notice(
+            "libmpv indisponible : piste inchangée",
+            "libmpv unavailable: track unchanged",
+            lang_en,
+        ).into());
+        return;
+    };
+    if m.command(&["cycle", cycle]) < 0 {
+        app.set_notice(video_notice(
+            "Bouclage de piste refusé par libmpv",
+            "Track cycling refused by libmpv",
+            lang_en,
+        ).into());
+        return;
+    }
+    if let Some(kind) = kind {
+        capture_selected_track(m, store, path, kind);
+    }
+    let selected = m.get_string(property);
+    let detail = match selected.as_deref() {
+        Some("no") | None => {
+            if lang_en { "none".to_string() } else { "aucune".to_string() }
+        }
+        Some(v) => {
+            let id = v.parse::<i64>().unwrap_or(0);
+            let available = kind.map(|k| read_available_tracks(m, k));
+            match available.as_ref()
+                .and_then(|list| list.iter().find(|t| t.id == id))
+            {
+                Some(track) => {
+                    let name = track.title.clone()
+                        .filter(|t| !t.trim().is_empty())
+                        .or_else(|| track.lang.clone())
+                        .unwrap_or_else(|| format!("#{id}"));
+                    match &track.lang {
+                        Some(lang) if track.title.is_some() => {
+                            format!("{name} ({lang})")
+                        }
+                        _ => name,
+                    }
+                }
+                None => format!("#{id}"),
+            }
+        }
+    };
+    app.set_notice(format!(
+        "{} : {detail}",
+        if lang_en { label_en } else { label_fr }
+    ).into());
+}
+
 /// Ajoute des sous-titres externes déposés : le premier
 /// accepté est sélectionné, les suivants restent en réserve
 /// dans la liste des pistes. Rend le nombre ajouté. Le choix
@@ -18617,6 +18695,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let prefs_key = prefs.clone();
         let editing_field = editing_field.clone(); let state = state.clone();
         let current_path = current_path.clone();
+        let track_store_key = track_store.clone();
         let shortcuts_key = shortcuts.clone(); let weak_key = app.as_weak();
         let menu_nav_key = menu_nav.clone(); let menu_scroll_key = menu_scroll.clone();
         let menu_keyboard_at_key = menu_keyboard_at.clone();
@@ -19056,8 +19135,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "inspector" => toggle_inspector_window(),
                 "logs" => open_log_window(),
                 "help" => app.set_notice(video_notice(
-                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres · Ctrl+0/1/2/3 taille fenêtre moitié/réelle/double/écran, Ctrl+-/= plus petit/plus grand",
-                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position · Ctrl+0/1/2/3 window half/actual/double/fit screen, Ctrl+-/= smaller/bigger",
+                    "Espace lecture/pause · F plein écran · O heure actuelle · Maj+Droite/Gauche épisode suivant/précédent · historique : flèches + Entrée, Suppr retire · PageDown/PageUp chapitre · Ctrl+O ouvrir · Ctrl+D favori · F10 menu unique, clic droit même menu · Ctrl+U URL · Maj+Ctrl+S réglages rapides · Maj+Ctrl+P playlist · Maj+Ctrl+M mini · Maj+Ctrl+K raccourcis · F11 plein écran · Maj+F10/touche Menu menu contextuel, flèches + Entrée, Échap retour · r/R position des sous-titres · Ctrl+0/1/2/3 taille fenêtre moitié/réelle/double/écran, Ctrl+-/= plus petit/plus grand · Ctrl+Alt+V/S/A piste vidéo/sous-titres/audio suivante",
+                    "Space play/pause · F full screen · O current time · Shift+Right/Left next/previous episode · history: arrows + Enter, Delete removes · PageDown/PageUp chapter · Ctrl+O open · Ctrl+D favorite · F10 single menu, right-click same menu · Ctrl+U URL · Shift+Ctrl+S quick settings · Shift+Ctrl+P playlist · Shift+Ctrl+M mini · Shift+Ctrl+K shortcuts · F11 full screen · Shift+F10/Menu key context menu, arrows + Enter, Esc back · r/R subtitle position · Ctrl+0/1/2/3 window half/actual/double/fit screen, Ctrl+-/= smaller/bigger · Ctrl+Alt+V/S/A next video/subtitle/audio track",
                     app.get_lang_en()).into()),
                 "show-time" => show_time_notice(&app, &state),
                 // Ctrl+D : même dispatch que le menu
@@ -19139,6 +19218,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         music_key.borrow().is_mini(),
                         name.as_str(),
                     );
+                }
+                // Bouclages de pistes façon Nami
+                // Ctrl+Alt+V/S/A, aucun menu ajouté.
+                "cycle-video" | "cycle-audio" | "cycle-sub" => {
+                    cycle_track_keyboard(
+                        &app, &player, &track_store_key,
+                        &current_path.borrow(), name.as_str(),
+                    );
+                    refresh();
                 }
                 "mini" => app.invoke_tool_clicked("pip".into()),
                 "history" => open_history_window(),
@@ -21907,6 +21995,29 @@ mod tests {
         }
         assert_eq!(
             prod.matches("resize_window_keyboard(").count(),
+            2,
+            "définition + dispatch unique");
+    }
+
+    #[test]
+    fn bouclage_pistes_clavier_nami() {
+        // Garde source : Ctrl+Alt+V/S/A façon Nami
+        // dispatchent vers le helper unique, choix
+        // audio/sous-titres mémorisé, aucun menu ajouté.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for requis in [
+            "fn cycle_track_keyboard(",
+            "\"cycle-video\" | \"cycle-audio\" | \"cycle-sub\"",
+            "m.command(&[\"cycle\", cycle])",
+            "capture_selected_track(m, store, path, kind)",
+        ] {
+            assert!(prod.contains(requis),
+                    "bouclage pistes absent : {requis}");
+        }
+        assert_eq!(
+            prod.matches("cycle_track_keyboard(").count(),
             2,
             "définition + dispatch unique");
     }

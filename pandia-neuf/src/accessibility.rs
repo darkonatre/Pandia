@@ -92,10 +92,8 @@ mod tests {
             // Prise bas playlist musique : curseur nommé.
             "accessible-label: root.lang-en ? \"Music playlist height\"",
             "root.music-list-set-height(root.music-list-h + 10)",
-            // Modales : champs nommés, unités radio, boutons.
+            // Modales : champs nommés, boutons.
             "accessible-role: text-input;",
-            "accessible-role: radio-group;",
-            "accessible-role: radio-button;",
             "\"Move this file to the trash?\"",
             "\"Search the inspector\"",
         ] {
@@ -107,8 +105,7 @@ mod tests {
     fn osd_live_unique_et_erreurs_modales_live() {
         let ui = ui();
         // Une seule copie OSD annoncée (les copies état
-        // vide / modale sont en none), plus l'erreur rognage,
-        // l'erreur delogo, la notice de la fenêtre
+        // vide / modale sont en none), plus la notice de la fenêtre
         // Réglages séparée et les pieds compteurs des
         // fenêtres Journal et Inspecteur séparées, plus le
         // bandeau mise à jour (une seule de ses deux
@@ -122,7 +119,7 @@ mod tests {
         // compteurs de recherche sidebar sont retirés
         // (règle n°1 stricte), seul celui de la fenêtre
         // Historique séparée partage DebouncedLiveCount.
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 9,
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 7,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

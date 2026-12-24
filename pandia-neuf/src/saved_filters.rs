@@ -4,7 +4,7 @@
 //! (audio) courante de libmpv sous un nom, puis la réapplique
 //! ou la supprime depuis Vidéo/Audio > Filtres enregistrés.
 //! Appliquer remplace la chaîne entière, comme chez IINA :
-//! miroirs/delogo côté vidéo, égaliseur/normalisation gérés
+//! miroirs côté vidéo, égaliseur/normalisation gérés
 //! (`@pandia-eq`/`@pandia-normalize`, panels.rs) côté audio
 //! sont remplacés aussi — l'appelant le dit dans sa notice,
 //! jamais en silence.
@@ -163,6 +163,82 @@ fn segment_filter_name(segment: &str) -> Option<String> {
     Some(name)
 }
 
+/// Découpe une chaîne de filtres (`vf`/`af`) en segments, en
+/// respectant les crochets (`lavfi=[…]`), les guillemets,
+/// les échappements et le quoting `%longueur%…` de mpv :
+/// une virgule dans un paramètre ne coupe pas un filtre.
+/// Les segments sont rendus élagués, les vides écartés.
+fn split_vf_filters(vf: &str) -> Vec<String> {
+    // Parcours en octets : le quoting %n% de mpv compte des
+    // octets, pas des caractères. Les séparateurs cherchés
+    // sont ASCII, les coupes tombent donc toujours sur des
+    // frontières de caractères valides.
+    let bytes = vf.as_bytes();
+    let mut segments = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0i32;
+    let mut quote: Option<u8> = None;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let c = bytes[i];
+        if let Some(q) = quote {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            b'\\' => i += 2,
+            b'\'' | b'"' => {
+                quote = Some(c);
+                i += 1;
+            }
+            b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' => {
+                depth = (depth - 1).max(0);
+                i += 1;
+            }
+            b'%' if depth == 0 => {
+                // Quoting mpv %n%<n octets> : sauté tel quel,
+                // virgules comprises.
+                let mut j = i + 1;
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+                if j > i + 1 && j < bytes.len() && bytes[j] == b'%' {
+                    if let Ok(len) = vf[i + 1..j].parse::<usize>() {
+                        i = (j + 1 + len).min(bytes.len());
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+            b',' if depth == 0 => {
+                let segment = vf[start..i].trim();
+                if !segment.is_empty() {
+                    segments.push(segment.to_string());
+                }
+                i += 1;
+                start = i;
+            }
+            _ => i += 1,
+        }
+    }
+    let segment = vf[start..].trim();
+    if !segment.is_empty() {
+        segments.push(segment.to_string());
+    }
+    segments
+}
+
 /// Vrai si la chaîne contient un filtre source dangereux :
 /// chargement de fichier/flux arbitraire, directement
 /// (`movie=…`), dans un graphe `lavfi=[…]` (le segment
@@ -188,7 +264,7 @@ fn chain_is_dangerous(chain: &str) -> bool {
         // Modèle/analyse sur fichier : aucun usage lecture.
         "arnndn", "libvmaf",
     ];
-    for segment in crate::delogo::split_vf_filters(chain) {
+    for segment in split_vf_filters(chain) {
         if let Some(name) = segment_filter_name(&segment) {
             if DANGEROUS_FILTERS.contains(&name.as_str()) {
                 return true;
@@ -706,6 +782,30 @@ mod tests {
                 "dangereuse acceptée : {dangereuse}"
             );
         }
+    }
+
+    #[test]
+    fn decoupe_chaine_respecte_crochets_et_quoting() {
+        // La découpe alimente le scan de sécurité : une
+        // virgule dans un graphe lavfi, un paramètre cité
+        // ou un quoting mpv %n% ne coupe pas un segment,
+        // sinon un filtre dangereux passerait entre les
+        // mailles ou un filtre légitime serait tronqué.
+        assert_eq!(split_vf_filters("hflip,vflip"), ["hflip", "vflip"]);
+        assert_eq!(
+            split_vf_filters("lavfi=[scale=640:480,setsar=1],hflip"),
+            ["lavfi=[scale=640:480,setsar=1]", "hflip"]
+        );
+        assert_eq!(
+            split_vf_filters("lavfi=%13%scale=640:480,hflip"),
+            ["lavfi=%13%scale=640:480", "hflip"]
+        );
+        assert_eq!(
+            split_vf_filters("drawtext=text='a,b',hflip"),
+            ["drawtext=text='a,b'", "hflip"]
+        );
+        assert_eq!(split_vf_filters("  hflip , , vflip "), ["hflip", "vflip"]);
+        assert!(split_vf_filters("").is_empty());
     }
 
     #[test]

@@ -118,7 +118,7 @@ impl MediaKey {
 /// Sans média : toujours inerte — couvre la course où
 /// une touche déjà en file arrive après la fermeture du
 /// média, avant la désinscription. Modale d'édition ou
-/// de confirmation ouverte (rognage, delogo, suppression,
+/// de confirmation ouverte (suppression,
 /// saisie de texte/adresse) : suivant/précédent/stop
 /// sont ignorés pour ne pas changer de fichier sous une
 /// édition en cours ; lecture/pause reste permise, elle

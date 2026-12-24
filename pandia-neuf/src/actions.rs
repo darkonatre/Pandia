@@ -437,7 +437,7 @@ pub fn playlist_m3u<'a>(
 mod menu_registry_tests {
     use super::*;
     use crate::menus::{
-        build_menus, AspectRatio, Crop, Menu, MenuContext, MenuItem, Rotation, Sidebar,
+        build_menus, AspectRatio, Menu, MenuContext, MenuItem, Rotation, Sidebar,
         SubtitleEncoding,
     };
     use std::collections::{HashMap, HashSet};
@@ -463,11 +463,9 @@ mod menu_registry_tests {
             always_on_top: true,
             lock_aspect: true,
             deinterlace: true,
-            delogo: true,
             hide_subtitles: true,
             hide_secondary_subtitles: true,
             aspect: AspectRatio::R16_9,
-            crop: Crop::R16_9,
             rotation: Rotation::Deg90,
             flip_horizontal: true,
             flip_vertical: true,

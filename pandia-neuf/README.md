@@ -50,6 +50,9 @@ Historique, reprise de position, playlist locale
 fenêtre À propos / Points forts : absente de Nami, elle
 a été purgée avec son moteur sans appelant ; seule la
 version technique reste pour les mises à jour.
+Aucun rognage personnalisé ni delogo : absents de Nami,
+leurs éditeurs inouvrables et leurs moteurs sans
+appelant ont été purgés le 24 déc. 2026.
 
 ## Reste à prouver chez Redouane
 

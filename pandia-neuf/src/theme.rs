@@ -166,12 +166,10 @@ pub enum AnimElement {
     /// Réglages, détail de page : fondu 250 ms au
     /// changement de page (relevé).
     SettingsDetail,
-    /// Recadrage : 200 ms (relevé, pas d'éditeur de zone).
-    Crop,
 }
 
 impl AnimElement {
-    pub const ALL: [AnimElement; 10] = [
+    pub const ALL: [AnimElement; 9] = [
         AnimElement::OscTitle,
         AnimElement::Sidebar,
         AnimElement::SidebarTabs,
@@ -181,7 +179,6 @@ impl AnimElement {
         AnimElement::OsdExit,
         AnimElement::SettingsIndicator,
         AnimElement::SettingsDetail,
-        AnimElement::Crop,
     ];
 
     /// Durée relevée (ou adaptation documentée), animations
@@ -191,7 +188,7 @@ impl AnimElement {
             AnimElement::OscTitle => Animations::OSC_FADE_MS,
             AnimElement::Sidebar => Animations::SIDEBAR_MS,
             AnimElement::SidebarTabs => Animations::TABS_MS,
-            AnimElement::Controls | AnimElement::Popover | AnimElement::Crop => {
+            AnimElement::Controls | AnimElement::Popover => {
                 Animations::CONTROLS_MS
             }
             AnimElement::Hover => Animations::HOVER_MS,
@@ -578,7 +575,7 @@ mod tests {
     fn durees_par_element_valeurs_relevees() {
         // Cahier IINA : 250 barre/titre, 240 sidebar ease-in,
         // 300 onglets ease-in-out, 200 contrôles, OSD sortie
-        // 500, réglages 100 linear / 250, recadrage 200.
+        // 500, réglages 100 linear / 250.
         let on = Animations::default();
         assert_eq!(on.duration_ms(AnimElement::OscTitle), 250);
         assert_eq!(on.duration_ms(AnimElement::Sidebar), 220);
@@ -591,7 +588,6 @@ mod tests {
         assert_eq!(on.duration_ms(AnimElement::SettingsIndicator), 100);
         assert_eq!(AnimElement::SettingsIndicator.easing(), "linear");
         assert_eq!(on.duration_ms(AnimElement::SettingsDetail), 250);
-        assert_eq!(on.duration_ms(AnimElement::Crop), 200);
         // Réglage coupé : instantané pour chaque élément.
         let off = Animations { enabled: false };
         for element in AnimElement::ALL {

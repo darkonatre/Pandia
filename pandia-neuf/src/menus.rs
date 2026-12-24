@@ -61,23 +61,6 @@ pub enum AspectRatio {
     R2_39_1,
 }
 
-/// Rognage choisi (menu Vidéo ▸ Rognage).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Crop {
-    #[default]
-    None,
-    R4_3,
-    R5_4,
-    R16_9,
-    R16_10,
-    R1_1,
-    R3_2,
-    R2_21_1,
-    R2_35_1,
-    R2_39_1,
-    Custom,
-}
-
 /// Rotation choisie (menu Vidéo ▸ Rotation).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Rotation {
@@ -139,11 +122,9 @@ pub struct MenuContext {
     pub always_on_top: bool,
     pub lock_aspect: bool,
     pub deinterlace: bool,
-    pub delogo: bool,
     pub hide_subtitles: bool,
     pub hide_secondary_subtitles: bool,
     pub aspect: AspectRatio,
-    pub crop: Crop,
     pub rotation: Rotation,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
@@ -242,11 +223,9 @@ impl Default for MenuContext {
             always_on_top: false,
             lock_aspect: false,
             deinterlace: false,
-            delogo: false,
             hide_subtitles: false,
             hide_secondary_subtitles: false,
             aspect: AspectRatio::default(),
-            crop: Crop::default(),
             rotation: Rotation::default(),
             flip_horizontal: false,
             flip_vertical: false,

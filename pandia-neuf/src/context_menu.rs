@@ -1069,7 +1069,7 @@ pub fn build_context_menu(ctx: &MenuContext) -> Menu {
 }
 
 /// Le clic droit doit-il ouvrir le menu ? Toujours, sauf
-/// modale ouverte (rognage, delogo, corbeille, édition,
+/// modale ouverte (corbeille, édition,
 /// adresse) : ces modales gardent la main, le menu ne
 /// s'empile pas dessus. À l'état vide, la même liste
 /// plate s'ouvre avec ses entrées média grisées, comme

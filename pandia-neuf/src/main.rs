@@ -1205,107 +1205,6 @@ fn video_aspect_lock_notice(state: u8, lang_en: bool)
     }
 }
 
-fn crop_info_notice(w: u32, h: u32, lang_en: bool)
-    -> String {
-    if lang_en {
-        format!("Source image {w} × {h} · margins from each edge")
-    } else {
-        format!("Image source {w} × {h} · marges depuis chaque bord")
-    }
-}
-
-fn delogo_info_notice(w: u32, h: u32, lang_en: bool)
-    -> String {
-    if lang_en {
-        format!("Source image {w} × {h} · logo area, at least 1 px border")
-    } else {
-        format!("Image source {w} × {h} · zone du logo, 1 px de bord minimum")
-    }
-}
-
-/// Traduction bornée des erreurs connues des éditeurs
-/// rognage/delogo (modèles exacts de custom_crop.rs et
-/// delogo.rs) : une erreur inconnue est encadrée en
-/// anglais, détail conservé, valeurs et bornes gardées.
-fn video_editor_error(error: &str, lang_en: bool)
-    -> String {
-    if !lang_en {
-        return error.to_string();
-    }
-    let field_en = |field: &'static str| -> &'static str { match field {
-        "Gauche" => "Left",
-        "Droite" => "Right",
-        "Haut" => "Top",
-        "Bas" => "Bottom",
-        "Largeur" => "Width",
-        "Hauteur" => "Height",
-        other => other,
-    } };
-    for field in ["Gauche", "Droite", "Haut", "Bas",
-                  "X", "Y", "Largeur", "Hauteur"] {
-        if let Some(rest) = error.strip_prefix(field) {
-            if let Some(value) = rest
-                .strip_prefix(" : valeur invalide « ")
-                .and_then(|r| r.strip_suffix(
-                    " » (nombre ≥ 0 attendu)")) {
-                return format!(
-                    "{}: invalid value “{}” (number ≥ 0 expected)",
-                    field_en(field), value);
-            }
-            if rest == " : marge invalide (nombre ≥ 0 attendu, NaN refusé)" {
-                return format!(
-                    "{}: invalid margin (number ≥ 0 expected, NaN rejected)",
-                    field_en(field));
-            }
-            if rest == " : valeur invalide (nombre ≥ 0 attendu, NaN refusé)" {
-                return format!(
-                    "{}: invalid value (number ≥ 0 expected, NaN rejected)",
-                    field_en(field));
-            }
-        }
-    }
-    if let Some(n) = error
-        .strip_prefix("Gauche + Droite laisse moins de ")
-        .and_then(|r| r.strip_suffix(
-            " px de large : image vide ou presque refusée")) {
-        return format!(
-            "Left + Right leaves less than {n} px wide: empty or near-empty image rejected");
-    }
-    if let Some(n) = error
-        .strip_prefix("Haut + Bas laisse moins de ")
-        .and_then(|r| r.strip_suffix(
-            " px de haut : image vide ou presque refusée")) {
-        return format!(
-            "Top + Bottom leaves less than {n} px high: empty or near-empty image rejected");
-    }
-    if let Some(rest) = error.strip_prefix(
-        "Zone hors image : X + Largeur ≤ ") {
-        if let Some((w, h)) = rest.split_once(
-            " px et Y + Hauteur ≤ ") {
-            if let Some(h) = h.strip_suffix(" px") {
-                return format!(
-                    "Area outside the image: X + Width ≤ {w} px and Y + Height ≤ {h} px");
-            }
-        }
-    }
-    match error {
-        "Dimensions de la vidéo inconnues pour le moment" =>
-            "Video dimensions unknown for now".into(),
-        "Zone restante trop petite : rognage refusé" =>
-            "Remaining area too small: crop rejected".into(),
-        "Largeur et hauteur doivent être supérieures à 0 (ou tout à zéro pour retirer le delogo)" =>
-            "Width and height must be greater than 0 (or all zero to remove the delogo)".into(),
-        "Zone hors image : X + Largeur et Y + Hauteur doivent rester sous 100 %" =>
-            "Area outside the image: X + Width and Y + Height must stay under 100%".into(),
-        "Zone trop au bord : laisser au moins 1 px tout autour (libmpv l'exige)" =>
-            "Area too close to the edge: leave at least 1 px all around (libmpv requires it)".into(),
-        "Zone trop petite : delogo refusé" =>
-            "Area too small: delogo rejected".into(),
-        _ => unknown_message_en(
-            "This value could not be applied.", error),
-    }
-}
-
 /// Notices des filtres enregistrés : même action, même
 /// persistance, seul le texte suit la langue ; français
 /// inchangé quand `lang_en` est faux. Le nom du filtre,
@@ -3030,56 +2929,17 @@ fn toggle_aspect_lock(
     }
 }
 
-/// Dimensions de l'image source pour le rognage
-/// personnalisé : paramètres vidéo décodés d'abord
-/// (`video-params/w|h`, avant rognage), puis taille vidéo,
-/// puis taille d'affichage en dernier repli (elle peut déjà
-/// être rognée par un ratio). Lecture ponctuelle à
-/// l'ouverture de l'éditeur et à chaque aperçu, jamais en
-/// polling.
-fn source_dims(
-    player: &Rc<RefCell<Option<Mpv>>>,
-) -> Option<(u32, u32)> {
-    let player = player.borrow();
-    let m = player.as_ref()?;
-    for (w_name, h_name) in [
-        ("video-params/w", "video-params/h"),
-        ("width", "height"),
-        ("dwidth", "dheight"),
-    ] {
-        if let (Some(w), Some(h)) = (m.get_i64(w_name), m.get_i64(h_name)) {
-            if (2..=i64::from(pandia_neuf::custom_crop::MAX_SOURCE_DIM)).contains(&w)
-                && (2..=i64::from(pandia_neuf::custom_crop::MAX_SOURCE_DIM)).contains(&h)
-            {
-                return Some((w as u32, h as u32));
-            }
-        }
-    }
-    None
-}
-
-/// Écrit la propriété `video-crop` (ratio, rectangle
-/// personnalisé ou `no`) : la même que les rognages ratio
-/// existants, donc personnalisé et ratio se remplacent, et
-/// les miroirs `vf hflip/vflip` ne sont jamais touchés ici.
-fn set_video_crop(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
-    match player.borrow().as_ref() {
-        Some(m) => m.command(&["set", "video-crop", value]) >= 0,
-        None => false,
-    }
-}
-
-/// Écrit la chaîne de filtres vidéo `vf` entière (delogo.rs
-/// a déjà préservé les autres filtres, miroirs compris, et
-/// Annuler rend la chaîne d'ouverture exacte). Toujours par
+/// Écrit la chaîne de filtres vidéo `vf` entière (filtres
+/// enregistrés : appliquer remplace la chaîne, miroirs
+/// compris, l'appelant le dit). Toujours par
 /// la commande `vf` de mpv, jamais la propriété `set vf` :
 /// la commande vérifie que la chaîne vidéo est recréée et
 /// annule l'opération si le filtre échoue (filtre absent du
 /// build, format hwdec incompatible), au lieu de laisser
 /// une chaîne cassée en silence. Chaîne vide = aucun
 /// filtre : `vf clr ""`, l'argument est requis même pour
-/// `clr` (doc mpv) ; sans lui, la restauration d'Annuler
-/// échouait systématiquement et l'aperçu restait collé.
+/// `clr` (doc mpv) ; sans lui, revenir à une chaîne vide
+/// échouait systématiquement.
 fn set_vf_chain(player: &Rc<RefCell<Option<Mpv>>>, value: &str) -> bool {
     match player.borrow().as_ref() {
         Some(m) if value.trim().is_empty() => m.command(&["vf", "clr", ""]) >= 0,
@@ -3549,8 +3409,8 @@ fn collect_inspector(
                 .map(|n| n.to_string_lossy().into_owned())
         })
     });
-    // Dimensions source : paramètres décodés d'abord (avant
-    // rognage), comme source_dims ; affichées à part.
+    // Dimensions source : paramètres décodés d'abord,
+    // affichées à part.
     let (video_width, video_height) =
         match (m.get_i64("video-params/w"), m.get_i64("video-params/h")) {
             (Some(w), Some(h)) => (Some(w), Some(h)),
@@ -6796,11 +6656,7 @@ fn open_save_saved_filter(
     id: &str,
     has_media: bool,
 ) {
-    if app.get_text_edit_open()
-        || app.get_crop_open()
-        || app.get_delogo_open()
-        || app.get_delete_open()
-    {
+    if app.get_text_edit_open() || app.get_delete_open() {
         // Déjà une modale ouverte : rien à rouvrir par-dessus.
         return;
     }
@@ -7639,8 +7495,6 @@ fn sync_media_keys(
 /// dans `ModalState`, pas dans chaque liste recopiée.
 fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
     pandia_neuf::launch::ModalState {
-        crop: app.get_crop_open(),
-        delogo: app.get_delogo_open(),
         delete: app.get_delete_open(),
         text_edit: app.get_text_edit_open(),
         url: app.get_url_open(),
@@ -7669,8 +7523,8 @@ fn open_dropped_or_pasted(
     pending_drop_subtitles: &Rc<RefCell<(Vec<String>, Option<Instant>)>>,
 ) {
     // Sous modale : refusé franchement (launch::ModalState)
-    // — changer de média sous rognage/delogo/suppression
-    // corrompait la session en cours à l'annulation.
+    // — changer de média sous suppression/édition
+    // corrompait l'état en cours à l'annulation.
     if modal_state(app).blocks_drop() {
         app.set_notice(video_notice(
             "Fermez d'abord la fenêtre ouverte pour ouvrir un fichier",
@@ -8094,18 +7948,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(std::cell::Cell::new(
             pandia_neuf::trash::DeleteConfirm::new(),
         ));
-    // Session d'édition du rognage personnalisé
-    // (custom_crop.rs) : état video-crop exact capturé à
-    // l'ouverture, restauré tel quel par Annuler/Échap.
-    let crop_session: Rc<RefCell<Option<
-        pandia_neuf::custom_crop::CropEditorSession,
-    >>> = Rc::new(RefCell::new(None));
-    // Session d'édition delogo (delogo.rs) : chaîne vf
-    // exacte capturée à l'ouverture, restaurée telle quelle
-    // par Annuler/Échap, autres filtres compris.
-    let delogo_session: Rc<RefCell<Option<
-        pandia_neuf::delogo::DelogoEditorSession,
-    >>> = Rc::new(RefCell::new(None));
     // Notice à afficher au prochain FileLoaded à la place
     // de « Reprise à… » (échec de corbeille puis reprise :
     // la raison de l'échec ne doit pas être écrasée).
@@ -9052,8 +8894,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let aspect_lock_timer = aspect_lock.clone();
         let music_timer = music_mode.clone();
         let always_on_top_timer = always_on_top.clone();
-        let crop_session_timer = crop_session.clone();
-        let delogo_session_timer = delogo_session.clone();
         let player_aspect_timer = player.clone();
         let history_clear_timer = history_clear_confirm.clone();
         let history_window_open_timer = history_window_open.clone();
@@ -9104,12 +8944,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Ratio du verrou à recapturer au prochain fichier
         // vidéo chargé (événement, pas de polling libmpv).
         let mut aspect_refresh_pending = false;
-        // Cycles consécutifs sans vidéo pendant l'édition du
-        // rognage (grâce anti-vacillation au changement de fichier).
-        let mut crop_absent_ticks = 0u32;
-        let mut delogo_absent_ticks = 0u32;
-        // Inspecteur : grâce anti-vacillation comme les
-        // éditeurs, et rafraîchissement une fois par seconde
+        // Inspecteur : grâce anti-vacillation, et
+        // rafraîchissement une fois par seconde
         // (10 cycles) tant qu'il est ouvert.
         // Métadonnées musique : clé du dernier morceau
         // collecté et âge de la collecte (relecture 5 s en
@@ -10296,77 +10132,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.set_music_cover(false);
                 }
             }
-            // Éditeur de rognage ouvert mais vidéo disparue
-            // (erreur, retour sans média) ou passée en audio
-            // seul/musique (épisode suivant, dépôt) : annuler
-            // proprement et restaurer l'état d'ouverture au
-            // lieu de laisser la modale flotter sur l'état vide
-            // ou d'écrire un rognage pour un autre média.
-            // Grâce de 5 cycles (500 ms) : un changement de
-            // fichier vidéo ne doit pas fermer l'éditeur si
-            // l'état vacille un instant ; erreur/sans média/audio
-            // durable annulent ensuite proprement.
-            if app.get_crop_open() && (!has_media || music) {
-                crop_absent_ticks += 1;
-            } else {
-                crop_absent_ticks = 0;
-            }
-            if app.get_crop_open() && crop_absent_ticks >= 5 {
-                crop_absent_ticks = 0;
-                if let Some(session) = crop_session_timer.borrow_mut().take() {
-                    let edited = session.edited();
-                    let restored = set_video_crop(&player_timer, &session.cancel());
-                    app.set_crop_error("".into());
-                    app.set_crop_open(false);
-                    if edited {
-                        app.set_notice(match (restored, app.get_lang_en()) {
-                            (true, false) =>
-                                "Rognage annulé : la vidéo s’est arrêtée, état d’origine restauré",
-                            (true, true) =>
-                                "Crop cancelled: the video stopped, original state restored",
-                            (false, true) =>
-                                "Crop cancelled: restore rejected by libmpv",
-                            (false, false) =>
-                                "Rognage annulé : restauration refusée par libmpv",
-                        }.into());
-                    }
-                } else {
-                    app.set_crop_open(false);
-                }
-            }
-            // Même garde pour l'éditeur delogo : vidéo
-            // disparue ou passée en audio seul pendant
-            // l'édition (grâce 500 ms) = annulation propre
-            // avec restauration de la chaîne vf d'ouverture,
-            // jamais un filtre écrit pour un autre média.
-            if app.get_delogo_open() && (!has_media || music) {
-                delogo_absent_ticks += 1;
-            } else {
-                delogo_absent_ticks = 0;
-            }
-            if app.get_delogo_open() && delogo_absent_ticks >= 5 {
-                delogo_absent_ticks = 0;
-                if let Some(session) = delogo_session_timer.borrow_mut().take() {
-                    let edited = session.edited();
-                    let restored = set_vf_chain(&player_timer, &session.cancel());
-                    app.set_delogo_error("".into());
-                    app.set_delogo_open(false);
-                    if edited {
-                        app.set_notice(match (restored, app.get_lang_en()) {
-                            (true, false) =>
-                                "Delogo annulé : la vidéo s’est arrêtée, état d’origine restauré",
-                            (true, true) =>
-                                "Delogo cancelled: the video stopped, original state restored",
-                            (false, true) =>
-                                "Delogo cancelled: restore rejected by libmpv",
-                            (false, false) =>
-                                "Delogo annulé : restauration refusée par libmpv",
-                        }.into());
-                    }
-                } else {
-                    app.set_delogo_open(false);
-                }
-            }
             // Fenêtre Inspecteur séparée ouverte : instantané
             // rafraîchi une fois par seconde pour une
             // position et un chapitre courant vivants
@@ -10374,8 +10139,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // défilement préservé). Média disparu durablement
             // (fin de playlist, retour sans média, erreur) :
             // la fenêtre reste ouverte sur l'état vide
-            // honnête après la même grâce de 5 cycles que les
-            // éditeurs, puis repart au média suivant.
+            // honnête après la même grâce de 5 cycles, puis
+            // repart au média suivant.
             // Fermée : aucune lecture libmpv, aucun polling.
             if inspector_open_timer.get() && !has_media {
                 inspector_absent_ticks += 1;
@@ -10726,8 +10491,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if has_media && !paused && !app.get_seek_hover_visible()
                 && !app.get_menu_open() && !any_panel_open(&app)
                 && !app.get_url_open() && !app.get_text_edit_open()
-                && !app.get_delete_open() && !app.get_crop_open()
-                && !app.get_delogo_open()
+                && !app.get_delete_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -17110,7 +16874,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // (context_menu::should_open_context) : aucune
         // modale ouverte, sinon rien ne se passe — jamais
         // une pause, jamais un empilement sur
-        // rognage/delogo/corbeille/édition/adresse.
+        // corbeille/édition/adresse.
         // L'ouverture réutilise le gestionnaire de menu
         // (même contexte libmpv, même dispatch) via la
         // sentinelle.
@@ -17118,9 +16882,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let context_anchor = context_anchor.clone();
         app.on_video_context_menu(move |x, y| {
             let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_crop_open()
-                || app.get_delogo_open()
-                || app.get_delete_open()
+            let modal_open = app.get_delete_open()
                 || app.get_text_edit_open()
                 || app.get_url_open();
             if !pandia_neuf::context_menu::should_open_context(
@@ -17156,9 +16918,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh_panel = refresh_panel.clone();
         app.on_row_context_menu(move |index, x, y| {
             let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_crop_open()
-                || app.get_delogo_open()
-                || app.get_delete_open()
+            let modal_open = app.get_delete_open()
                 || app.get_text_edit_open()
                 || app.get_url_open();
             let Some(kind) =
@@ -17274,9 +17034,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let current_path = current_path.clone();
         app.on_title_path_menu(move |x, _y| {
             let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_crop_open()
-                || app.get_delogo_open()
-                || app.get_delete_open()
+            let modal_open = app.get_delete_open()
                 || app.get_text_edit_open()
                 || app.get_url_open();
             let identity =
@@ -17374,11 +17132,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (false, false, false, false, false);
             let (mut audio_delay, mut sub_delay, mut chapter_idx) = (0.0f64, 0.0f64, None);
             let mut aspect = pandia_neuf::menus::AspectRatio::Default;
-            let mut crop = pandia_neuf::menus::Crop::None;
             let mut rotation = pandia_neuf::menus::Rotation::Deg0;
             let (mut flip_h, mut flip_v, mut loop_ab, mut hide_secondary) =
                 (false, false, false, false);
-            let mut delogo = false;
             // Chaînes vf/af courantes (coches + enregistrer des
             // filtres enregistrés) et présence libmpv.
             let mut current_vf_chain: Option<String> = None;
@@ -17441,9 +17197,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 audio_delay = m.get_string("audio-delay").and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 sub_delay = m.get_string("sub-delay").and_then(|v| v.parse().ok()).unwrap_or(0.0);
                 chapter_idx = m.get_i64("chapter").and_then(|c| usize::try_from(c).ok());
-                // Coches réelles : format, rognage, rotation,
+                // Coches réelles : format, rotation,
                 // miroirs, boucle A-B, secondaire, encodage.
-                use pandia_neuf::menus::{AspectRatio, Crop, Rotation, SubtitleEncoding};
+                use pandia_neuf::menus::{AspectRatio, Rotation, SubtitleEncoding};
                 if let Some(ratio) = m.get_string("video-aspect-override")
                     .and_then(|v| v.parse::<f64>().ok()).filter(|v| *v > 0.0) {
                     aspect = [
@@ -17458,26 +17214,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .map(|(_, a)| a)
                         .unwrap_or(AspectRatio::Default);
                 }
-                crop = match m.get_string("video-crop").as_deref() {
-                    Some("4:3") => Crop::R4_3,
-                    Some("5:4") => Crop::R5_4,
-                    Some("16:9") => Crop::R16_9,
-                    Some("16:10") => Crop::R16_10,
-                    Some("1:1") => Crop::R1_1,
-                    Some("3:2") => Crop::R3_2,
-                    Some("2.21:1") => Crop::R2_21_1,
-                    Some("2.35:1") => Crop::R2_35_1,
-                    Some("2.39:1") => Crop::R2_39_1,
-                    // Rectangle personnalisé (ou valeur de
-                    // rognage inconnue) : coche Personnalisé,
-                    // jamais « Aucun » alors qu'un rognage
-                    // est actif.
-                    other => match pandia_neuf::custom_crop::classify_video_crop(other) {
-                        pandia_neuf::custom_crop::VideoCropClass::Custom(_)
-                        | pandia_neuf::custom_crop::VideoCropClass::Other => Crop::Custom,
-                        _ => Crop::None,
-                    },
-                };
                 rotation = match m.get_i64("video-rotate") {
                     Some(90) => Rotation::Deg90,
                     Some(180) => Rotation::Deg180,
@@ -17489,11 +17225,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     current_vf_chain = Some(vf.clone());
                     flip_h = vf.contains("hflip");
                     flip_v = vf.contains("vflip");
-                    // Coche Delogo réelle : filtre delogo
-                    // actif dans la chaîne (delogo.rs, un
-                    // delogo désactivé ou dans un lavfi ne
-                    // coche pas).
-                    delogo = pandia_neuf::delogo::has_active_delogo(&vf);
                 }
                 loop_ab = m.get_string("ab-loop-a")
                     .is_some_and(|v| v != "no" && !v.is_empty());
@@ -17548,7 +17279,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ).0,
                 ),
                 muted, loop_file, loop_playlist,
-                deinterlace, delogo, hide_subtitles: hide_subs,
+                deinterlace, hide_subtitles: hide_subs,
                 audio_delay_s: audio_delay, subtitle_delay_s: sub_delay,
                 playlist_sidebar: if app.get_playlist_open() {
                     Some(if app.get_playlist_tab() == 1 {
@@ -17571,7 +17302,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 },
                 always_on_top: always_on_top.get(),
                 lock_aspect: aspect_lock_menu.get().is_enabled(),
-                loop_ab, aspect, crop, rotation,
+                loop_ab, aspect, rotation,
                 flip_horizontal: flip_h, flip_vertical: flip_v,
                 hide_secondary_subtitles: hide_secondary,
                 current_secondary_subtitle_track: secondary_idx,
@@ -18236,401 +17967,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 DeleteConfirmOutcome::Cancel => 1,
                 DeleteConfirmOutcome::Confirm => 2,
             }
-        });
-    }
-    // Éditeur de rognage personnalisé : aperçu en direct
-    // dans libmpv à chaque frappe valide, erreur affichée
-    // sans toucher au dernier aperçu valide, Annuler/Échap
-    // qui restaurent l'état video-crop exact d'ouverture.
-    // Toute la logique (validation, bornes, conversion
-    // d'unité, restauration) vit dans custom_crop.rs ; ici
-    // on ne fait qu'écrire la valeur rendue. Aucun emprunt
-    // de session ne traverse un appel interface/libmpv.
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let crop_session = crop_session.clone();
-        app.on_crop_preview(move |left, right, top, bottom| {
-            let Some(app) = weak.upgrade() else { return };
-            let dims = source_dims(&player);
-            let result = {
-                let mut slot = crop_session.borrow_mut();
-                slot.as_mut().map(|session| session.preview(
-                    [&left, &right, &top, &bottom], dims))
-            };
-            match result {
-                None => {}
-                Some(Ok(value)) => {
-                    if set_video_crop(&player, &value) {
-                        app.set_crop_error("".into());
-                    } else {
-                        app.set_crop_error(video_notice(
-                            "libmpv a refusé l’aperçu du rognage", "libmpv rejected the crop preview",
-                            app.get_lang_en()).into());
-                    }
-                }
-                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let crop_session = crop_session.clone();
-        app.on_crop_apply(move |left, right, top, bottom| {
-            let Some(app) = weak.upgrade() else { return };
-            let dims = source_dims(&player);
-            let result = {
-                let mut slot = crop_session.borrow_mut();
-                slot.as_mut().map(|session| session.apply(
-                    [&left, &right, &top, &bottom], dims))
-            };
-            match result {
-                None => {}
-                // Champs invalides : erreur affichée, éditeur
-                // ouvert, aperçu valide précédent intact.
-                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
-                Some(Ok(outcome)) => {
-                    if set_video_crop(&player, &outcome.value) {
-                        *crop_session.borrow_mut() = None;
-                        app.set_crop_error("".into());
-                        app.set_crop_open(false);
-                        app.set_notice(video_notice(
-                            if outcome.unchanged {
-                                "Rognage inchangé"
-                            } else if outcome.custom {
-                                "Rognage personnalisé appliqué"
-                            } else {
-                                "Rognage retiré"
-                            },
-                            if outcome.unchanged {
-                                "Crop unchanged"
-                            } else if outcome.custom {
-                                "Custom crop applied"
-                            } else {
-                                "Crop removed"
-                            },
-                            app.get_lang_en()).into());
-                    } else {
-                        app.set_crop_error(video_notice(
-                            "libmpv a refusé ce rognage : rien n’a été appliqué", "libmpv rejected this crop: nothing was applied",
-                            app.get_lang_en()).into());
-                    }
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let crop_session = crop_session.clone();
-        app.on_crop_cancelled(move || {
-            let Some(app) = weak.upgrade() else { return };
-            // Session déjà partie : fermer quand même, jamais
-            // un éditeur coincé ouvert sur Échap/Annuler.
-            let Some(session) = crop_session.borrow_mut().take() else {
-                app.set_crop_error("".into());
-                app.set_crop_open(false);
-                return;
-            };
-            let edited = session.edited();
-            let restored = set_video_crop(&player, &session.cancel());
-            app.set_crop_error("".into());
-            app.set_crop_open(false);
-            if !restored {
-                app.set_notice(video_notice(
-                    "Restauration du rognage d’origine refusée par libmpv",
-                    "Restoring the original crop was rejected by libmpv",
-                    app.get_lang_en()).into());
-            } else if edited {
-                app.set_notice(video_notice(
-                    "Rognage inchangé", "Crop unchanged",
-                    app.get_lang_en()).into());
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let crop_session = crop_session.clone();
-        app.on_crop_reset(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let result = {
-                let mut slot = crop_session.borrow_mut();
-                slot.as_mut().map(|session| {
-                    let value = session.reset();
-                    (value, session.unit())
-                })
-            };
-            if let Some((value, unit)) = result {
-                let fields = pandia_neuf::custom_crop::format_fields(
-                    pandia_neuf::custom_crop::CropInsets::ZERO, unit);
-                app.set_crop_left(fields[0].clone().into());
-                app.set_crop_right(fields[1].clone().into());
-                app.set_crop_top(fields[2].clone().into());
-                app.set_crop_bottom(fields[3].clone().into());
-                if set_video_crop(&player, &value) {
-                    app.set_crop_error("".into());
-                } else {
-                    app.set_crop_error(video_notice(
-                        "libmpv a refusé la réinitialisation du rognage", "libmpv rejected the crop reset",
-                        app.get_lang_en()).into());
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let crop_session = crop_session.clone();
-        app.on_crop_unit(move |to_px, left, right, top, bottom| {
-            let Some(app) = weak.upgrade() else { return };
-            let dims = source_dims(&player);
-            let result = {
-                let mut slot = crop_session.borrow_mut();
-                slot.as_mut().map(|session| session.switch_unit(
-                    [&left, &right, &top, &bottom],
-                    pandia_neuf::custom_crop::CropUnit::from_is_pixels(to_px),
-                    dims))
-            };
-            match result {
-                None => {}
-                // Champs invalides : erreur, unité inchangée.
-                Some(Err(e)) => app.set_crop_error(video_editor_error(&e, app.get_lang_en()).into()),
-                Some(Ok((fields, value))) => {
-                    app.set_crop_unit_px(to_px);
-                    app.set_crop_left(fields[0].clone().into());
-                    app.set_crop_right(fields[1].clone().into());
-                    app.set_crop_top(fields[2].clone().into());
-                    app.set_crop_bottom(fields[3].clone().into());
-                    if set_video_crop(&player, &value) {
-                        app.set_crop_error("".into());
-                    } else {
-                        app.set_crop_error(video_notice(
-                            "libmpv a refusé l’aperçu du rognage", "libmpv rejected the crop preview",
-                            app.get_lang_en()).into());
-                    }
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        app.on_crop_tab(move |shift| {
-            let Some(app) = weak.upgrade() else { return };
-            app.set_crop_focus(pandia_neuf::custom_crop::next_focus(
-                app.get_crop_focus(), shift));
-        });
-    }
-    // Éditeur delogo : même pattern que le rognage, aperçu
-    // en direct dans libmpv à chaque frappe valide, erreur
-    // affichée sans toucher au dernier aperçu valide,
-    // Annuler/Échap qui restaurent la chaîne vf exacte
-    // d'ouverture (autres filtres compris). Toute la logique
-    // vit dans delogo.rs ; ici on ne fait qu'écrire la
-    // chaîne rendue. Aucun emprunt de session ne traverse un
-    // appel interface/libmpv.
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let delogo_session = delogo_session.clone();
-        app.on_delogo_preview(move |x, y, w, h| {
-            let Some(app) = weak.upgrade() else { return };
-            // Dimensions courantes inconnues (fichier en
-            // transition) : ne jamais valider sur les anciennes
-            // dimensions, erreur affichée et rien n'est écrit.
-            let Some(dims) = source_dims(&player)
-                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(video_notice(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
-                    app.get_lang_en()).into());
-                return;
-            };
-            let result = {
-                let mut slot = delogo_session.borrow_mut();
-                slot.as_mut().map(|session| session.preview(
-                    [&x, &y, &w, &h], Some(dims)))
-            };
-            match result {
-                None => {}
-                Some(Ok(value)) => {
-                    if set_vf_chain(&player, &value) {
-                        app.set_delogo_error("".into());
-                    } else {
-                        app.set_delogo_error(video_notice(
-                            "libmpv a refusé l’aperçu du delogo", "libmpv rejected the delogo preview",
-                            app.get_lang_en()).into());
-                    }
-                }
-                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let delogo_session = delogo_session.clone();
-        app.on_delogo_apply(move |x, y, w, h| {
-            let Some(app) = weak.upgrade() else { return };
-            // Dimensions courantes inconnues (fichier en
-            // transition) : ne jamais valider sur les anciennes
-            // dimensions, erreur affichée et rien n'est écrit.
-            let Some(dims) = source_dims(&player)
-                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(video_notice(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
-                    app.get_lang_en()).into());
-                return;
-            };
-            let result = {
-                let mut slot = delogo_session.borrow_mut();
-                slot.as_mut().map(|session| session.apply(
-                    [&x, &y, &w, &h], Some(dims)))
-            };
-            match result {
-                None => {}
-                // Champs invalides : erreur affichée, éditeur
-                // ouvert, aperçu valide précédent intact.
-                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
-                Some(Ok(outcome)) => {
-                    if set_vf_chain(&player, &outcome.vf) {
-                        *delogo_session.borrow_mut() = None;
-                        app.set_delogo_error("".into());
-                        app.set_delogo_open(false);
-                        app.set_notice(video_notice(
-                            if outcome.unchanged {
-                                "Delogo inchangé"
-                            } else if outcome.active {
-                                "Delogo appliqué"
-                            } else {
-                                "Delogo retiré"
-                            },
-                            if outcome.unchanged {
-                                "Delogo unchanged"
-                            } else if outcome.active {
-                                "Delogo applied"
-                            } else {
-                                "Delogo removed"
-                            },
-                            app.get_lang_en()).into());
-                    } else {
-                        app.set_delogo_error(video_notice(
-                            "libmpv a refusé ce delogo : rien n’a été appliqué", "libmpv rejected this delogo: nothing was applied",
-                            app.get_lang_en()).into());
-                    }
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let delogo_session = delogo_session.clone();
-        app.on_delogo_cancelled(move || {
-            let Some(app) = weak.upgrade() else { return };
-            // Session déjà partie : fermer quand même, jamais
-            // un éditeur coincé ouvert sur Échap/Annuler.
-            let Some(session) = delogo_session.borrow_mut().take() else {
-                app.set_delogo_error("".into());
-                app.set_delogo_open(false);
-                return;
-            };
-            let edited = session.edited();
-            let restored = set_vf_chain(&player, &session.cancel());
-            app.set_delogo_error("".into());
-            app.set_delogo_open(false);
-            if !restored {
-                app.set_notice(video_notice(
-                    "Restauration des filtres d’origine refusée par libmpv",
-                    "Restoring the original filters was rejected by libmpv",
-                    app.get_lang_en()).into());
-            } else if edited {
-                app.set_notice(video_notice(
-                    "Delogo inchangé", "Delogo unchanged",
-                    app.get_lang_en()).into());
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let delogo_session = delogo_session.clone();
-        app.on_delogo_reset(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let result = {
-                let mut slot = delogo_session.borrow_mut();
-                slot.as_mut().map(|session| {
-                    let value = session.reset();
-                    (value, session.unit())
-                })
-            };
-            if let Some((value, unit)) = result {
-                let fields = pandia_neuf::delogo::format_fields(
-                    pandia_neuf::delogo::DelogoZone::ZERO, unit);
-                app.set_delogo_x(fields[0].clone().into());
-                app.set_delogo_y(fields[1].clone().into());
-                app.set_delogo_w(fields[2].clone().into());
-                app.set_delogo_h(fields[3].clone().into());
-                if set_vf_chain(&player, &value) {
-                    app.set_delogo_error("".into());
-                } else {
-                    app.set_delogo_error(video_notice(
-                        "libmpv a refusé la réinitialisation du delogo", "libmpv rejected the delogo reset",
-                        app.get_lang_en()).into());
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone();
-        let delogo_session = delogo_session.clone();
-        app.on_delogo_unit(move |to_px, x, y, w, h| {
-            let Some(app) = weak.upgrade() else { return };
-            // Dimensions courantes inconnues (fichier en
-            // transition) : ne jamais valider sur les anciennes
-            // dimensions, erreur affichée et rien n'est écrit.
-            let Some(dims) = source_dims(&player)
-                .filter(|(w, h)| *w >= 3 && *h >= 3) else {
-                app.set_delogo_error(video_notice(
-                    "Delogo : dimensions de la vidéo inconnues pour le moment", "Delogo: video dimensions unknown for now",
-                    app.get_lang_en()).into());
-                return;
-            };
-            let result = {
-                let mut slot = delogo_session.borrow_mut();
-                slot.as_mut().map(|session| session.switch_unit(
-                    [&x, &y, &w, &h],
-                    pandia_neuf::custom_crop::CropUnit::from_is_pixels(to_px),
-                    Some(dims)))
-            };
-            match result {
-                None => {}
-                // Champs invalides : erreur, unité inchangée.
-                Some(Err(e)) => app.set_delogo_error(video_editor_error(&e, app.get_lang_en()).into()),
-                Some(Ok((fields, value))) => {
-                    app.set_delogo_unit_px(to_px);
-                    app.set_delogo_x(fields[0].clone().into());
-                    app.set_delogo_y(fields[1].clone().into());
-                    app.set_delogo_w(fields[2].clone().into());
-                    app.set_delogo_h(fields[3].clone().into());
-                    if set_vf_chain(&player, &value) {
-                        app.set_delogo_error("".into());
-                    } else {
-                        app.set_delogo_error(video_notice(
-                            "libmpv a refusé l’aperçu du delogo", "libmpv rejected the delogo preview",
-                            app.get_lang_en()).into());
-                    }
-                }
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        app.on_delogo_tab(move |shift| {
-            let Some(app) = weak.upgrade() else { return };
-            app.set_delogo_focus(pandia_neuf::custom_crop::next_focus(
-                app.get_delogo_focus(), shift));
         });
     }
     {
@@ -20058,9 +19394,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // pause. Sans cible, la touche est consommée
                 // sans rien inventer ; F10 seul garde la
                 // menu unique ci-dessous.
-                let modal_open = app.get_crop_open()
-                    || app.get_delogo_open()
-                    || app.get_delete_open()
+                let modal_open = app.get_delete_open()
                     || app.get_text_edit_open()
                     || app.get_url_open();
                 let (playlist_selected, playlist_current) = {
@@ -20223,7 +19557,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && app.get_history_mode()
                 && !menu_was_open && !ctrl && !alt && !shift
                 && !app.get_url_open()
-                && !app.get_crop_open() && !app.get_delogo_open()
                 && !app.get_delete_open()
                 && !app.get_text_edit_open()
             {
@@ -20709,7 +20042,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     // invocation réessaie ou replie sans perte.
                     return;
                 };
-                // Modale ouverte (rognage, delogo, suppression,
+                // Modale ouverte (suppression,
                 // texte, adresse) : ne pas ouvrir un film sous
                 // une édition en cours. La demande reste en
                 // file ; passé le délai serveur elle est
@@ -21131,8 +20464,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_crop_open()
-                        || app.get_delogo_open()
                         || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::media_keys::decision(
@@ -21154,8 +20485,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_crop_open()
-                        || app.get_delogo_open()
                         || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::smtc::button_dispatch(
@@ -21171,8 +20500,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_crop_open()
-                        || app.get_delogo_open()
                         || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::media_keys::decision(
@@ -21549,11 +20876,12 @@ mod tests {
     }
 
     #[test]
-    fn menu_video_et_editeurs_anglais() {
-        // Notices directes du menu Vidéo, verrou d'aspect
-        // partagé, informations et erreurs des éditeurs
-        // rognage/delogo : anglais complet, français
-        // inchangé, valeurs conservées.
+    fn menu_video_anglais() {
+        // Notices directes du menu Vidéo et verrou d'aspect
+        // partagé : anglais complet, français inchangé,
+        // valeurs conservées. Les éditeurs rognage/delogo,
+        // absents de Nami, sont purgés (garde d'absence
+        // ci-dessous).
         assert_eq!(video_size_locked_notice(true),
                    "Size locked in music/mini mode");
         assert_eq!(video_size_locked_notice(false),
@@ -21566,62 +20894,13 @@ mod tests {
                    "Aspect lock: only with a video playing");
         assert_eq!(video_aspect_lock_notice(0, false),
                    "Verrouillage de l’aspect coupé : fenêtre libre");
-        assert_eq!(crop_info_notice(1920, 1080, true),
-                   "Source image 1920 × 1080 · margins from each edge");
-        assert_eq!(crop_info_notice(1920, 1080, false),
-                   "Image source 1920 × 1080 · marges depuis chaque bord");
-        assert_eq!(delogo_info_notice(1920, 1080, true),
-                   "Source image 1920 × 1080 · logo area, at least 1 px border");
-        for (fr, en) in [
-            ("Gauche : valeur invalide « abc » (nombre ≥ 0 attendu)",
-             "Left: invalid value “abc” (number ≥ 0 expected)"),
-            ("Largeur : valeur invalide (nombre ≥ 0 attendu, NaN refusé)",
-             "Width: invalid value (number ≥ 0 expected, NaN rejected)"),
-            ("Haut : marge invalide (nombre ≥ 0 attendu, NaN refusé)",
-             "Top: invalid margin (number ≥ 0 expected, NaN rejected)"),
-            ("Gauche + Droite laisse moins de 16 px de large : image vide ou presque refusée",
-             "Left + Right leaves less than 16 px wide: empty or near-empty image rejected"),
-            ("Zone hors image : X + Largeur ≤ 1920 px et Y + Hauteur ≤ 1080 px",
-             "Area outside the image: X + Width ≤ 1920 px and Y + Height ≤ 1080 px"),
-            ("Zone trop au bord : laisser au moins 1 px tout autour (libmpv l'exige)",
-             "Area too close to the edge: leave at least 1 px all around (libmpv requires it)"),
-            ("Dimensions de la vidéo inconnues pour le moment",
-             "Video dimensions unknown for now"),
-        ] {
-            assert_eq!(video_editor_error(fr, true), en);
-            assert_eq!(video_editor_error(fr, false), fr);
-        }
-        assert_eq!(video_editor_error("Erreur future", true),
-                   "This value could not be applied. Details: Erreur future");
-        assert_eq!(video_editor_error("Erreur future", false),
-                   "Erreur future");
-        // Garde source : branchements réels panneau/éditeurs
-        // et libellés Slint bilingues, aucun retour des
-        // formes françaises inconditionnelles ciblées.
-        // Les appels menu taille verrouillée/rognage/delogo
-        // sont purgés avec leurs bras (absents de Nami) ;
-        // les fonctions restent testées directement
-        // ci-dessus, moteurs gardés pour leur module.
+        // Garde source : branchements réels panneau/éditeurs, aucun
+        // retour des formes françaises inconditionnelles
+        // ciblées.
         let main = include_str!("main.rs").replace("\r\n", "\n");
-        for requis in [
-            "quick_fit_success_notice(\n                                        w.round() as i32,",
-            "video_editor_error(&e, app.get_lang_en())",
-        ] {
-            assert!(main.contains(requis),
-                    "branchement panneau/éditeur absent : {requis}");
-        }
-        let ui = include_str!("../ui/app.slint")
-            .replace("\r\n", "\n");
-        for requis in [
-            "root.lang-en ? \"Custom crop\" : \"Rognage personnalisé\"",
-            "root.lang-en ? \"Delogo — logo area\" : \"Delogo — zone du logo\"",
-            "root.lang-en ? \"Reset\" : \"Réinitialiser\"",
-            "root.lang-en ? \"Apply\" : \"Appliquer\"",
-            "Live preview · Tab: next field",
-        ] {
-            assert!(ui.contains(requis),
-                    "libellé éditeur absent : {requis}");
-        }
+        assert!(main.contains(
+            "quick_fit_success_notice(\n                                        w.round() as i32,"),
+            "branchement panneau absent");
     }
     #[test]
     fn filtres_enregistres_anglais() {
@@ -21724,7 +21003,7 @@ mod tests {
             playlist_reason_lang("Raison future 42", false),
             "Raison future 42");
         // Garde source : plus aucun repli « tel quel » dans
-        // les cinq traductions bornées ciblées.
+        // les quatre traductions bornées ciblées.
         let main = include_str!("main.rs").replace("\r\n", "\n");
         let prod = main.split("\nmod tests {").next().unwrap_or("");
         for interdit in ["_ => refusal,", "_ => error.to_string(),",
@@ -21732,8 +21011,8 @@ mod tests {
             assert!(!prod.contains(interdit),
                     "repli inconnu tel quel revenu : {interdit}");
         }
-        assert_eq!(prod.matches("unknown_message_en(").count(), 6,
-                   "helper + cinq replis encadrés attendus");
+        assert_eq!(prod.matches("unknown_message_en(").count(), 5,
+                   "helper + quatre replis encadrés attendus");
     }
     #[test]
     fn notices_profondes_et_mise_a_jour_anglais() {
@@ -22147,9 +21426,9 @@ mod tests {
     fn transitions_media_fiables_cablees() {
         // Quatre défauts réels corrigés ensemble : reprise
         // sans identité (seek sur le média suivant après un
-        // loadfile échoué), dépôt sous modale rognage/delogo
-        // (annulation réécrivant l'ancien film sur le
-        // nouveau), F10 personnalisé mort en silence, drag
+        // loadfile échoué), dépôt sous modale (annulation
+        // réécrivant l'ancien film sur le nouveau), F10
+        // personnalisé mort en silence, drag
         // volume tué par l'auto-masquage OSC.
         let main = include_str!("main.rs");
         for requis in [
@@ -22231,145 +21510,75 @@ mod tests {
     }
 
     #[test]
-    fn echap_rognage_capture_par_le_focus_scope_de_la_modale() {
-        // Régression prouvée chez Redouane le 18 déc. :
-        // Échap ne fermait pas l'éditeur de rognage. Cause :
-        // la modale est hors du FocusScope fs, une
-        // touche rejetée par le TextInput focalisé ne remonte
-        // jamais jusqu'à lui. La modale vit donc dans son
-        // propre FocusScope ancêtre des champs, dont
-        // capture-key-pressed voit Échap/Tab avant le champ
-        // focalisé, quel qu'il soit ; le reste est rejeté
-        // (frappe et Entrée restent aux champs). Même cause
-        // latente corrigée sur les champs adresse/édition,
-        // hors fs eux aussi : Échap sur le champ.
+    fn rognage_personnalise_et_delogo_purges() {
+        // Règle n°1 Nami stricte : le rognage personnalisé
+        // et le delogo, absents de Nami et inouvrables
+        // depuis le menu plat, le clic droit, le clavier,
+        // les réglages rapides, l'OSC, les menus de ligne,
+        // SMTC/barre des tâches et les raccourcis
+        // personnalisables, sont purgés en profondeur :
+        // modules, modales, sessions, callbacks,
+        // propriétés, état modal et notices dédiées.
+        // Gardés précisément : format/rotation des
+        // Réglages, verrou d'aspect des réglages rapides,
+        // miniature seek reflétant la transformation
+        // courante, écriture vf des filtres enregistrés.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for absent in [
+            concat!("custom", "_crop"),
+            concat!("delo", "go"),
+            concat!("crop", "_open"),
+            concat!("crop", "_session"),
+            concat!("on_crop", "_preview"),
+            concat!("set_video", "_crop"),
+            concat!("video_editor", "_error"),
+            concat!("source", "_dims"),
+        ] {
+            assert!(!prod.contains(absent),
+                    "moteur éditeur revenu dans main.rs : {absent}");
+        }
+        let lib = include_str!("lib.rs");
+        for absent in [concat!("pub mod custom", "_crop;"),
+                       concat!("pub mod delo", "go;")] {
+            assert!(!lib.contains(absent),
+                    "module éditeur revenu dans lib.rs : {absent}");
+        }
         let ui = include_str!("../ui/app.slint");
-        let debut = ui.find("crop-fs := FocusScope").expect("capture rognage");
-        let zone = &ui[debut..debut + 900.min(ui.len() - debut)];
-        for requis in ["capture-key-pressed(event)",
-                       "if (!root.crop-open) { return reject; }",
-                       "event.text == Key.Escape",
-                       "root.crop-cancelled()",
-                       "root.crop-tab(event.modifiers.shift)",
-                       "return reject;"] {
-            assert!(zone.contains(requis), "capture rognage incomplète : {requis}");
+        for absent in [
+            concat!("crop", "-open"), concat!("delo", "go-open"),
+            concat!("crop", "-fs :="), concat!("delo", "go-fs :="),
+            concat!("callback crop", "-"), concat!("callback delo", "go-"),
+            concat!("crop", "-hide-timer"), concat!("delo", "go-hide-timer"),
+            "Rognage personnalisé", "Delogo — zone du logo",
+        ] {
+            assert!(!ui.contains(absent),
+                    "modale éditeur revenue dans app.slint : {absent}");
         }
-        // La capture enveloppe bien les quatre champs.
-        for champ in ["crop-left-input :=", "crop-right-input :=",
-                      "crop-top-input :=", "crop-bottom-input :="] {
-            let pos = ui.find(champ).expect("champ rognage");
-            assert!(pos > debut, "{champ} hors capture rognage");
+        // Voisins vivants toujours câblés : verrou
+        // d'aspect, miniature seek, écriture vf par la
+        // commande mpv (check + undo si le filtre échoue),
+        // jamais la propriété ; `clr` exige son argument
+        // vide, sinon revenir à une chaîne vide échoue.
+        for requis in [
+            concat!("toggle_aspect", "_lock("),
+            "normalize_transform(",
+            "m.command(&[\"vf\", \"clr\", \"\"])",
+            "m.command(&[\"vf\", \"set\", value])",
+        ] {
+            assert!(prod.contains(requis),
+                    "voisin vivant perdu : {requis}");
         }
+        assert!(!prod.contains("m.command(&[\"set\", \"vf\""),
+                "propriété vf encore utilisée");
+        // Champs adresse/édition hors fs : Échap sur le
+        // champ reste câblé (leçon du 18 déc.).
         for champ in ["url-input2 :=", "edit-input :="] {
             let pos = ui.find(champ).expect("champ saisie");
             let zone = &ui[pos..pos + 900.min(ui.len() - pos)];
             assert!(zone.contains("event.text == Key.Escape"),
                     "Échap absent sur {champ}");
         }
-        // Annuler ferme toujours, même session déjà partie.
-        let main = include_str!("main.rs");
-        let debut = main.find("app.on_crop_cancelled").expect("annulation rognage");
-        let zone = &main[debut..debut + 1200.min(main.len() - debut)];
-        assert!(zone.contains("app.set_crop_open(false);"),
-                "fermeture annulation absente");
-        assert!(!zone.contains(concat!("take() else { ", "return };")),
-                "annulation coincée si session absente");
-    }
-    #[test]
-    fn echap_delogo_capture_par_le_focus_scope_de_la_modale() {
-        // Même pattern que le rognage prouvé chez Redouane :
-        // la modale delogo vit dans son propre FocusScope
-        // ancêtre des champs, capture Échap/Tab avant le
-        // champ focalisé ; le filet fs garde le même sens ;
-        // Annuler ferme toujours, même session déjà partie.
-        let ui = include_str!("../ui/app.slint");
-        let debut = ui.find("delogo-fs := FocusScope").expect("capture delogo");
-        let zone = &ui[debut..debut + 900.min(ui.len() - debut)];
-        for requis in ["capture-key-pressed(event)",
-                       "if (!root.delogo-open) { return reject; }",
-                       "event.text == Key.Escape",
-                       "root.delogo-cancelled()",
-                       "root.delogo-tab(event.modifiers.shift)",
-                       "return reject;"] {
-            assert!(zone.contains(requis), "capture delogo incomplète : {requis}");
-        }
-        for champ in ["delogo-x-input :=", "delogo-y-input :=",
-                      "delogo-w-input :=", "delogo-h-input :="] {
-            let pos = ui.find(champ).expect("champ delogo");
-            assert!(pos > debut, "{champ} hors capture delogo");
-        }
-        // Filet fs : Échap annule aussi focus hors champ.
-        assert!(ui.contains("if (root.delogo-open) {"),
-                "filet fs delogo absent");
-        let main = include_str!("main.rs");
-        let debut = main.find("app.on_delogo_cancelled").expect("annulation delogo");
-        let zone = &main[debut..debut + 1200.min(main.len() - debut)];
-        assert!(zone.contains("app.set_delogo_open(false);"),
-                "fermeture annulation delogo absente");
-        assert!(zone.contains("session.cancel()"),
-                "restauration exacte delogo absente");
-        // Bras menu delogo purgé (absent de Nami,
-        // inatteignable derrière le registre) : moteur
-        // et modale gardés pour le module de purge des
-        // moteurs, coche encore lue pour le contexte.
-        assert!(!main.contains(concat!("\"video.", "delogo\"")),
-                "bras menu delogo revenu");
-        assert!(main.contains("has_active_delogo"), "coche delogo non lue");
-    }
-    #[test]
-    fn modales_fermees_inertes_ne_bloquent_pas_les_clics() {
-        // Régression vidéo du 18 déc. : fenêtre maximisée,
-        // clics menus sans effet, fenêtre OS
-        // vivante. Les modales rognage/delogo sont des
-        // FocusScope plein écran en derniers éléments :
-        // fermées, elles doivent être totalement inertes
-        // (visible + enabled gatés sur l'ouverture), sinon
-        // l'overlay invisible avale les clics et vole le
-        // focus. Ouvertes, le fond bloque sans action : un
-        // clic hors carte ne perd pas l'aperçu en cours.
-        let ui = include_str!("../ui/app.slint");
-        for (debut_nom, ouvert, montre) in [
-            ("crop-fs := FocusScope", "root.crop-open", "root.crop-shown"),
-            ("delogo-fs := FocusScope", "root.delogo-open", "root.delogo-shown"),
-        ] {
-            let debut = ui.find(debut_nom).expect("modale");
-            let zone = &ui[debut..debut + 1600.min(ui.len() - debut)];
-            for requis in [
-                format!("visible: {montre};"),
-                format!("enabled: {ouvert};"),
-            ] {
-                assert!(zone.contains(&requis),
-                        "modale {debut_nom} non inerte fermée : {requis}");
-            }
-        }
-        // Fondu de sortie préservé sans avaler les clics :
-        // shown retombe après le fondu, garde !open en cas
-        // de réouverture, re-focus différé d'une frame.
-        for requis in ["crop-hide-timer", "delogo-hide-timer",
-                       "if (!root.crop-open) { root.crop-shown = false; }",
-                       "if (!root.delogo-open) { root.delogo-shown = false; }",
-                       "modal-focus-timer",
-                       "if (root.crop-open) {",
-                       "} else if (root.delogo-open) {"] {
-            assert!(ui.contains(requis), "garde modale absente : {requis}");
-        }
-        // Exclusion mutuelle à l'ouverture : jamais les
-        // deux modales ouvertes en même temps.
-        let main = include_str!("main.rs");
-        assert!(main.contains("if app.get_crop_open() || app.get_delogo_open()"),
-                "exclusion rognage/delogo absente");
-        assert!(main.contains("if app.get_delogo_open() || app.get_crop_open()"),
-                "exclusion delogo/rognage absente");
-        // Écriture vf par la commande mpv (check + undo si
-        // le filtre échoue), jamais la propriété ; `clr`
-        // exige son argument vide, sinon Annuler ne
-        // restaure jamais une chaîne d'origine vide.
-        assert!(main.contains("m.command(&[\"vf\", \"clr\", \"\"])"),
-                "vf clr sans argument");
-        assert!(main.contains("m.command(&[\"vf\", \"set\", value])"),
-                "vf set absent");
-        assert!(!main.contains("m.command(&[\"set\", \"vf\""),
-                "propriété vf encore utilisée");
     }
 
     #[test]
@@ -22410,8 +21619,8 @@ mod tests {
         assert!(!main.contains("m.command(&[\"set\", \"af\""),
                 "propriété af encore utilisée");
         // Modale de saisie du nom = modale d'édition texte :
-        // même garde que rognage/delogo (leçon clics/Échap du
-        // 18 déc.) : FocusScope ancêtre capturant Échap/Tab,
+        // garde clics/Échap du 18 déc. : FocusScope ancêtre
+        // capturant Échap/Tab,
         // visible retardé après fondu, enabled gaté, jamais
         // opacity 0 seule ; Annuler/Échap préviennent Rust
         // pour oublier l'enregistrement en attente.

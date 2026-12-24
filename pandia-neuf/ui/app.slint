@@ -3383,8 +3383,7 @@ export component App inherits Window {
     in-out property <int> screenshot-focus: -1;
     property <bool> screenshot-actions-shown:
         root.screenshot-actions-open && root.has-media
-        && root.notice != "" && !root.crop-open
-        && !root.delogo-open && !root.delete-open
+        && root.notice != "" && !root.delete-open
         && !root.text-edit-open && !root.url-open;
     changed screenshot-actions-open => {
         if (!root.screenshot-actions-open) {
@@ -3979,48 +3978,12 @@ export component App inherits Window {
     in-out property <bool> delete-open: false;
     in-out property <string> delete-message: "";
     in-out property <bool> delete-focus-trash: false;
-    // Éditeur de rognage personnalisé (custom_crop.rs) :
-    // carte basse translucide pour voir l'aperçu libmpv en
-    // direct derrière, quatre marges % ou px, erreur de
-    // validation affichée sans toucher au dernier aperçu
-    // valide. Focus clavier : Tab cycle les champs, Entrée
-    // applique, Échap annule (restauration exacte côté Rust).
-    in-out property <bool> crop-open: false;
-    in-out property <string> crop-left: "0";
-    in-out property <string> crop-right: "0";
-    in-out property <string> crop-top: "0";
-    in-out property <string> crop-bottom: "0";
-    in-out property <bool> crop-unit-px: false;
-    in-out property <string> crop-info: "";
-    in-out property <string> crop-error: "";
-    in-out property <int> crop-focus: 0;
-    // Éditeur de zone delogo (delogo.rs) : même carte basse
-    // translucide que le rognage pour voir l'aperçu libmpv
-    // en direct, zone X/Y/Largeur/Hauteur en % ou px, erreur
-    // de validation affichée sans toucher au dernier aperçu
-    // valide. Tab cycle les champs, Entrée applique, Échap
-    // annule (restauration exacte de la chaîne vf côté Rust).
-    in-out property <bool> delogo-open: false;
-    in-out property <string> delogo-x: "80";
-    in-out property <string> delogo-y: "5";
-    in-out property <string> delogo-w: "15";
-    in-out property <string> delogo-h: "10";
-    in-out property <bool> delogo-unit-px: false;
-    in-out property <string> delogo-info: "";
-    in-out property <string> delogo-error: "";
-    in-out property <int> delogo-focus: 0;
     // Fenêtre Inspecteur séparée façon IINA (inspector.rs,
     // cahier §10) : simple miroir d'ouverture pour la
     // coche du menu Fenêtre. Non modale : elle ne bloque
     // ni clics, ni clavier, ni dépôts de cette fenêtre.
     in-out property <bool> inspector-open: false;
-    // Visibilité retardée des modales rognage/delogo : vraie
-    // dès l'ouverture, repassée à faux seulement après le
-    // fondu de sortie (minuteries ci-dessous). Pendant le
-    // fondu, enabled est déjà faux : aucun clic avalé.
-    property <bool> crop-shown: false;
-    property <bool> delogo-shown: false;
-    // Même visibilité retardée pour la modale d'édition
+    // Visibilité retardée pour la modale d'édition
     // texte (nom de filtre enregistré, Aller à, raccourcis) :
     // fermée, elle ne doit ni dessiner ni avaler les clics.
     property <bool> text-edit-shown: false;
@@ -4077,7 +4040,6 @@ export component App inherits Window {
     UpdateBanner {
         visible: root.update-banner-shown && root.has-media;
         opacity: root.update-banner-visible && root.has-media
-            && !root.crop-open && !root.delogo-open
             && !root.delete-open && !root.text-edit-open
             && !root.url-open ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
@@ -4095,7 +4057,6 @@ export component App inherits Window {
         lang-en: root.lang-en;
         focused-index: root.update-banner-focus;
         enabled: root.update-banner-visible && root.has-media
-            && !root.crop-open && !root.delogo-open
             && !root.delete-open && !root.text-edit-open
             && !root.url-open;
         k: root.k; controls-dur: root.controls-dur; hover-dur: root.hover-dur;
@@ -4250,7 +4211,6 @@ export component App inherits Window {
         return root.has-media && !root.menu-open
             && !root.any-panel-open && !root.url-open
             && !root.text-edit-open && !root.delete-open
-            && !root.crop-open && !root.delogo-open
             && !root.update-banner-visible
             && !root.screenshot-actions-shown
             && (i == 0 || i == 1 || i == 2
@@ -4563,8 +4523,8 @@ export component App inherits Window {
             root.text-edit-shown = true;
             edit-input.focus();
             edit-input.select-all();
-            // Re-focus différé d'une frame, comme rognage/delogo :
-            // visible vient de basculer.
+            // Re-focus différé d'une frame : visible vient
+            // de basculer.
             modal-focus-timer.running = true;
         } else {
             text-edit-hide-timer.running = true;
@@ -4581,49 +4541,6 @@ export component App inherits Window {
             delete-hide-timer.running = true;
         }
     }
-    changed crop-open => {
-        if (root.crop-open) {
-            root.crop-shown = true;
-            root.crop-focus = 0;
-            crop-left-input.focus();
-            crop-left-input.select-all();
-            // Re-focus différé d'une frame : visible vient
-            // de basculer, le focus immédiat peut être perdu
-            // avant l'application de la visibilité.
-            modal-focus-timer.running = true;
-        } else {
-            fs.focus();
-            crop-hide-timer.running = true;
-        }
-    }
-    changed crop-focus => {
-        if (root.crop-open) {
-            if (root.crop-focus == 0) { crop-left-input.focus(); }
-            else if (root.crop-focus == 1) { crop-right-input.focus(); }
-            else if (root.crop-focus == 2) { crop-top-input.focus(); }
-            else { crop-bottom-input.focus(); }
-        }
-    }
-    changed delogo-open => {
-        if (root.delogo-open) {
-            root.delogo-shown = true;
-            root.delogo-focus = 0;
-            delogo-x-input.focus();
-            delogo-x-input.select-all();
-            modal-focus-timer.running = true;
-        } else {
-            fs.focus();
-            delogo-hide-timer.running = true;
-        }
-    }
-    changed delogo-focus => {
-        if (root.delogo-open) {
-            if (root.delogo-focus == 0) { delogo-x-input.focus(); }
-            else if (root.delogo-focus == 1) { delogo-y-input.focus(); }
-            else if (root.delogo-focus == 2) { delogo-w-input.focus(); }
-            else { delogo-h-input.focus(); }
-        }
-    }
     playlist-side-timer := Timer {
         interval: 1ms; running: false;
         triggered => {
@@ -4636,20 +4553,14 @@ export component App inherits Window {
             self.running = false; root.settings-side-switch = false;
         }
     }
-    // Re-focus du premier champ des modales rognage/delogo
-    // une frame après l'ouverture (visible vient de
+    // Re-focus du champ de la modale d'édition texte une
+    // frame après l'ouverture (visible vient de
     // basculer) ; sans effet si déjà focalisé.
     modal-focus-timer := Timer {
         interval: 1ms; running: false;
         triggered => {
             self.running = false;
-            if (root.crop-open) {
-                crop-left-input.focus();
-                crop-left-input.select-all();
-            } else if (root.delogo-open) {
-                delogo-x-input.focus();
-                delogo-x-input.select-all();
-            } else if (root.text-edit-open) {
+            if (root.text-edit-open) {
                 edit-input.focus();
                 edit-input.select-all();
             }
@@ -4658,22 +4569,6 @@ export component App inherits Window {
     // Fin du fondu de sortie des modales : visible repasse
     // à faux, overlay totalement inerte. Réouverture
     // pendant le fondu : le garde !open préserve shown.
-    crop-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root.crop-open) { root.crop-shown = false; }
-        }
-    }
-    delogo-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            if (!root.delogo-open) { root.delogo-shown = false; }
-        }
-    }
     text-edit-hide-timer := Timer {
         interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
         running: false;
@@ -4904,22 +4799,6 @@ export component App inherits Window {
     // Touche normalisée + Maj + Ctrl/Alt/Meta -> 0 rester
     // ouvert (focus mis à jour), 1 annuler, 2 confirmer.
     callback delete-key(string, bool, bool) -> int;
-    // Rognage personnalisé : champs gauche/droite/haut/bas
-    // dans l'unité courante (session Rust autoritaire).
-    callback crop-preview(string, string, string, string);
-    callback crop-apply(string, string, string, string);
-    callback crop-cancelled();
-    callback crop-reset();
-    callback crop-unit(bool, string, string, string, string);
-    callback crop-tab(bool);
-    // Delogo : champs X/Y/Largeur/Hauteur dans l'unité
-    // courante (session Rust autoritaire).
-    callback delogo-preview(string, string, string, string);
-    callback delogo-apply(string, string, string, string);
-    callback delogo-cancelled();
-    callback delogo-reset();
-    callback delogo-unit(bool, string, string, string, string);
-    callback delogo-tab(bool);
     callback video-click();
     callback video-double-click();
     callback video-scroll(float);
@@ -5006,46 +4885,6 @@ export component App inherits Window {
                 // panneau recréerait les lignes sous le
                 // pointeur et coincerait le geste. Échap
                 // ci-dessus reste la sortie.
-                return accept;
-            }
-            if (root.delogo-open) {
-                // Modale delogo, filet seulement : la modale
-                // est hors de ce FocusScope, Échap/Tab sont
-                // gérés sur chaque champ focalisé (voir les
-                // TextInput delogo). Ce qui arrive ici, focus
-                // hors champ, garde le même sens : Échap
-                // annule (restauration exacte côté Rust),
-                // Tab change de champ, Entrée applique.
-                // Tout le reste est avalé : aucun raccourci
-                // lecteur ne traverse la modale.
-                if (event.text == Key.Escape) {
-                    root.delogo-cancelled();
-                } else if (event.text == Key.Tab || event.text == Key.Backtab) {
-                    root.delogo-tab(event.modifiers.shift);
-                } else if (event.text == Key.Return) {
-                    root.delogo-apply(delogo-x-input.text, delogo-y-input.text,
-                        delogo-w-input.text, delogo-h-input.text);
-                }
-                return accept;
-            }
-            if (root.crop-open) {
-                // Modale rognage, filet seulement : la modale
-                // est hors de ce FocusScope, Échap/Tab sont
-                // gérés sur chaque champ focalisé (voir les
-                // TextInput rognage). Ce qui arrive ici, focus
-                // hors champ, garde le même sens : Échap
-                // annule (restauration exacte côté Rust),
-                // Tab change de champ, Entrée applique.
-                // Tout le reste est avalé : aucun raccourci
-                // lecteur ne traverse la modale.
-                if (event.text == Key.Escape) {
-                    root.crop-cancelled();
-                } else if (event.text == Key.Tab || event.text == Key.Backtab) {
-                    root.crop-tab(event.modifiers.shift);
-                } else if (event.text == Key.Return) {
-                    root.crop-apply(crop-left-input.text, crop-right-input.text,
-                        crop-top-input.text, crop-bottom-input.text);
-                }
                 return accept;
             }
             if (root.delete-open) {
@@ -7282,9 +7121,8 @@ export component App inherits Window {
         accessible-role: text;
         accessible-label: root.notice;
         accessible-live-region: polite;
-        opacity: root.has-media && root.notice != "" && !(root.crop-open
-            || root.delogo-open || root.delete-open || root.text-edit-open
-            || root.url-open) ? 1 : 0;
+        opacity: root.has-media && root.notice != "" && !(root.delete-open
+            || root.text-edit-open || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
@@ -8226,7 +8064,7 @@ export component App inherits Window {
                         accessible-value: self.text;
                         accessible-enabled: root.has-media && root.url-open;
                         enabled: root.has-media && root.url-open; x: 10px; width: parent.width - 20px; font-size: 14px; color: Palette.text; vertical-alignment: center;
-                        // Hors fs : Échap sur le champ (voir rognage).
+                        // Hors fs : Échap sur le champ.
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
                                 root.url-open = false; fs.focus();
@@ -8254,8 +8092,8 @@ export component App inherits Window {
                         enabled: root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url(url-input2.text); fs.focus(); } } } }
         }
     }
-    // Modale d'édition texte : même garde que rognage/delogo
-    // (leçon clics du 18 déc.) — FocusScope ancêtre du champ,
+    // Modale d'édition texte : garde clics du 18 déc. —
+    // FocusScope ancêtre du champ,
     // capture Échap/Tab avant le champ focalisé, fermée =
     // visible faux après le fondu + enabled faux, jamais
     // opacity 0 seule. Tab reste dans le champ unique,
@@ -8295,7 +8133,7 @@ export component App inherits Window {
                         accessible-value: self.text;
                         accessible-enabled: root.text-edit-open;
                         enabled: root.text-edit-open; x: 10px; width: parent.width - 20px; text: root.text-edit-value; font-size: 14px; color: Palette.text; vertical-alignment: center;
-                        // Hors fs : Échap sur le champ (voir rognage).
+                        // Hors fs : Échap sur le champ.
                         key-pressed(event) => {
                             if (event.text == Key.Escape) {
                                 root.text-edit-open = false; root.text-edit-cancelled(); fs.focus();
@@ -8377,579 +8215,15 @@ export component App inherits Window {
                             enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-confirmed(); fs.focus(); } } } } }
         }
     }
-    // Éditeur de rognage personnalisé : au-dessus de tout,
-    // mais carte basse translucide (pas de fond opaque) pour
-    // voir l'aperçu libmpv en direct pendant l'édition.
-    // Fondu 200 ms relevé pour le recadrage (theme.rs Crop),
-    // coupé = instantané par le réglage Animations. Le fond
-    // transparent bloque les clics vidéo sans masquer l'image.
-    // Capture clavier de la modale : ce FocusScope est
-    // l'ancêtre des champs, capture-key-pressed voit la
-    // touche avant le champ focalisé (chaîne fenêtre ->
-    // élément focalisé). Indispensable : la modale est hors
-    // du FocusScope fs, une touche rejetée par un
-    // champ ne remonte jamais jusqu'à lui (bug prouvé chez
-    // Redouane le 18 déc. : Échap sans effet dans le
-    // rognage). Échap annule, Tab change de champ, le reste
-    // est rejeté : frappe et Entrée restent aux champs.
-    // Focus hors modale (fs) : la branche rognage de fs
-    // garde le même sens en filet.
-    crop-fs := FocusScope {
-        width: parent.width; height: parent.height;
-        // Fermée = totalement inerte : ni dessinée, ni
-        // click-to-focus, ni zone de clic. Sans ce double
-        // garde, ce FocusScope plein écran, dernier élément
-        // de la fenêtre, avalait les clics de l'état vide et
-        // des menus chez Redouane le 18 déc. (modale delogo
-        // jumelle, même correctif des deux côtés).
-        visible: root.crop-shown;
-        enabled: root.crop-open;
-        capture-key-pressed(event) => {
-            if (!root.crop-open) { return reject; }
-            if (event.text == Key.Escape) {
-                root.crop-cancelled();
-                return accept;
-            }
-            if (event.text == Key.Tab
-                || event.text == Key.Backtab) {
-                root.crop-tab(event.modifiers.shift);
-                return accept;
-            }
-            return reject;
-        }
-        Rectangle {
-            accessible-role: groupbox;
-            accessible-label: root.lang-en ? "Custom crop" : "Rognage personnalisé";
-            opacity: root.crop-open ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            // Fond bloquant sans action : un clic hors carte
-            // ne perd jamais l'aperçu en cours ; sorties
-            // explicites Annuler / Échap / Appliquer.
-            TouchArea { enabled: root.crop-open; }
-            Rectangle {
-                width: min(660px, parent.width - 24px);
-                height: 226px;
-                x: (parent.width - self.width) / 2;
-                y: max(8px, parent.height - self.height - 18px);
-                border-radius: 13px;
-                background: Palette.surface-a85;
-                border-width: 1px; border-color: Palette.veil-18;
-                TouchArea { enabled: root.crop-open; }
-                VerticalLayout {
-                    x: 16px; y: 16px;
-                    width: parent.width - 32px; height: parent.height - 32px;
-                    spacing: 10px;
-                    HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: root.lang-en ? "Custom crop" : "Rognage personnalisé"; font-size: 18px;
-                               font-weight: 600; color: Palette.text; vertical-alignment: center; }
-                        Rectangle { horizontal-stretch: 1; }
-                        // Bascule d'unité % / px (conversion côté
-                        // Rust, champs invalides = pas de bascule).
-                        HorizontalLayout {
-                            accessible-role: radio-group;
-                            accessible-label: root.lang-en ? "Unit" : "Unité";
-                            accessible-item-count: 2;
-                            spacing: 4px;
-                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: !root.crop-unit-px ? Palette.accent-fill
-                                    : crop-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                                animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "%"; color: !root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
-                                       horizontal-alignment: center; vertical-alignment: center; }
-                                crop-pct-touch := TouchArea {
-                                    accessible-role: radio-button;
-                                    accessible-label: "%";
-                                    accessible-checkable: true;
-                                    accessible-checked: !root.crop-unit-px;
-                                    accessible-enabled: root.crop-open;
-                                    accessible-item-index: 0;
-                                    accessible-item-count: 2;
-                                    accessible-action-default => { if (root.crop-open) { self.clicked(); } }
-                                    enabled: root.crop-open;
-                                    clicked => { root.crop-unit(false, crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
-                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: root.crop-unit-px ? Palette.accent-fill
-                                    : crop-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                                animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "px"; color: root.crop-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
-                                       horizontal-alignment: center; vertical-alignment: center; }
-                                crop-px-touch := TouchArea {
-                                    accessible-role: radio-button;
-                                    accessible-label: "px";
-                                    accessible-checkable: true;
-                                    accessible-checked: root.crop-unit-px;
-                                    accessible-enabled: root.crop-open;
-                                    accessible-item-index: 1;
-                                    accessible-item-count: 2;
-                                    accessible-action-default => { if (root.crop-open) { self.clicked(); } }
-                                    enabled: root.crop-open;
-                                    clicked => { root.crop-unit(true, crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
-                        }
-                    }
-                    Text {
-                        accessible-role: text;
-                        accessible-label: root.crop-error;
-                        accessible-live-region: polite;
-                        height: 18px;
-                        text: root.crop-error != "" ? root.crop-error : root.crop-info;
-                        font-size: 12px;
-                        color: root.crop-error != "" ? Palette.danger : Palette.text-secondary;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    HorizontalLayout { spacing: 10px;
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Left (px)" : "Gauche (px)") : (root.lang-en ? "Left (%)" : "Gauche (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.crop-focus == 0 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                crop-left-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Left (px)" : "Gauche (px)") : (root.lang-en ? "Left (%)" : "Gauche (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.crop-open;
-                                    enabled: root.crop-open;
-                                    text <=> root.crop-left;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.crop-preview(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    accepted => { root.crop-apply(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.crop-focus = 0; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Right (px)" : "Droite (px)") : (root.lang-en ? "Right (%)" : "Droite (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.crop-focus == 1 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                crop-right-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Right (px)" : "Droite (px)") : (root.lang-en ? "Right (%)" : "Droite (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.crop-open;
-                                    enabled: root.crop-open;
-                                    text <=> root.crop-right;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.crop-preview(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    accepted => { root.crop-apply(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.crop-focus = 1; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Top (px)" : "Haut (px)") : (root.lang-en ? "Top (%)" : "Haut (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.crop-focus == 2 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                crop-top-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Top (px)" : "Haut (px)") : (root.lang-en ? "Top (%)" : "Haut (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.crop-open;
-                                    enabled: root.crop-open;
-                                    text <=> root.crop-top;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.crop-preview(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    accepted => { root.crop-apply(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.crop-focus = 2; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.crop-unit-px ? (root.lang-en ? "Bottom (px)" : "Bas (px)") : (root.lang-en ? "Bottom (%)" : "Bas (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.crop-focus == 3 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                crop-bottom-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.crop-unit-px ? (root.lang-en ? "Bottom (px)" : "Bas (px)") : (root.lang-en ? "Bottom (%)" : "Bas (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.crop-open;
-                                    enabled: root.crop-open;
-                                    text <=> root.crop-bottom;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.crop-preview(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    accepted => { root.crop-apply(crop-left-input.text,
-                                        crop-right-input.text, crop-top-input.text,
-                                        crop-bottom-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.crop-focus = 3; }
-                                    }
-                                } } }
-                    }
-                    HorizontalLayout { height: 32px; spacing: 10px;
-                        Rectangle { width: 130px; height: 32px; border-radius: 8px;
-                            background: crop-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 14px;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            crop-reset-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Reset" : "Réinitialiser";
-                                accessible-enabled: root.crop-open;
-                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
-                                enabled: root.crop-open;
-                                clicked => { root.crop-reset(); if (root.crop-focus == 0) { crop-left-input.focus(); } else if (root.crop-focus == 1) { crop-right-input.focus(); } else if (root.crop-focus == 2) { crop-top-input.focus(); } else { crop-bottom-input.focus(); } } } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Rectangle { width: 110px; height: 32px; border-radius: 8px;
-                            background: crop-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            crop-cancel-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Cancel" : "Annuler";
-                                accessible-enabled: root.crop-open;
-                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
-                                enabled: root.crop-open;
-                                clicked => { root.crop-cancelled(); } } }
-                        Rectangle { width: 120px; height: 32px; border-radius: 8px;
-                            background: crop-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            crop-apply-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Apply" : "Appliquer";
-                                accessible-enabled: root.crop-open;
-                                accessible-action-default => { if (root.crop-open) { self.clicked(); } }
-                                enabled: root.crop-open;
-                                clicked => { root.crop-apply(crop-left-input.text,
-                                    crop-right-input.text, crop-top-input.text,
-                                    crop-bottom-input.text); } } }
-                    }
-                    Text {
-                        height: 14px;
-                        text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
-                        font-size: 12px; color: Palette.text-secondary;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
-    // Éditeur de zone delogo : au-dessus de tout,
-    // mais carte basse translucide (pas de fond opaque) pour
-    // voir l'aperçu libmpv en direct pendant l'édition.
-    // Fondu 200 ms des contrôles, coupé = instantané par
-    // le réglage Animations. Le fond
-    // transparent bloque les clics vidéo sans masquer l'image.
-    // Capture clavier de la modale : ce FocusScope est
-    // l'ancêtre des champs, capture-key-pressed voit la
-    // touche avant le champ focalisé (chaîne fenêtre ->
-    // élément focalisé). Indispensable : la modale est hors
-    // du FocusScope fs, une touche rejetée par un
-    // champ ne remonte jamais jusqu'à lui (bug prouvé chez
-    // Redouane le 18 déc. sur le rognage, même pattern ici).
-    // Échap annule, Tab change de champ, le reste
-    // est rejeté : frappe et Entrée restent aux champs.
-    // Focus hors modale (fs) : la branche delogo de fs
-    // garde le même sens en filet.
-    delogo-fs := FocusScope {
-        width: parent.width; height: parent.height;
-        // Fermée = totalement inerte : ni dessinée, ni
-        // click-to-focus, ni zone de clic. Sans ce double
-        // garde, ce FocusScope plein écran, dernier élément
-        // de la fenêtre, avalait les clics de l'état vide et
-        // des menus chez Redouane le 18 déc. (vidéo : menus,
-        // récents et Ouvrir sans effet, fenêtre OS vivante).
-        visible: root.delogo-shown;
-        enabled: root.delogo-open;
-        capture-key-pressed(event) => {
-            if (!root.delogo-open) { return reject; }
-            if (event.text == Key.Escape) {
-                root.delogo-cancelled();
-                return accept;
-            }
-            if (event.text == Key.Tab
-                || event.text == Key.Backtab) {
-                root.delogo-tab(event.modifiers.shift);
-                return accept;
-            }
-            return reject;
-        }
-        Rectangle {
-            accessible-role: groupbox;
-            accessible-label: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo";
-            opacity: root.delogo-open ? 1 : 0;
-            animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-            // Fond bloquant sans action : un clic hors carte
-            // ne perd jamais l'aperçu en cours ; sorties
-            // explicites Annuler / Échap / Appliquer.
-            TouchArea { enabled: root.delogo-open; }
-            Rectangle {
-                width: min(660px, parent.width - 24px);
-                height: 226px;
-                x: (parent.width - self.width) / 2;
-                y: max(8px, parent.height - self.height - 18px);
-                border-radius: 13px;
-                background: Palette.surface-a85;
-                border-width: 1px; border-color: Palette.veil-18;
-                TouchArea { enabled: root.delogo-open; }
-                VerticalLayout {
-                    x: 16px; y: 16px;
-                    width: parent.width - 32px; height: parent.height - 32px;
-                    spacing: 10px;
-                    HorizontalLayout { height: 28px; spacing: 10px;
-                        Text { accessible-role: none; text: root.lang-en ? "Delogo — logo area" : "Delogo — zone du logo"; font-size: 18px;
-                               font-weight: 600; color: Palette.text; vertical-alignment: center; }
-                        Rectangle { horizontal-stretch: 1; }
-                        // Bascule d'unité % / px (conversion côté
-                        // Rust, champs invalides = pas de bascule).
-                        HorizontalLayout {
-                            accessible-role: radio-group;
-                            accessible-label: root.lang-en ? "Unit" : "Unité";
-                            accessible-item-count: 2;
-                            spacing: 4px;
-                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: !root.delogo-unit-px ? Palette.accent-fill
-                                    : delogo-pct-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                                animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "%"; color: !root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
-                                       horizontal-alignment: center; vertical-alignment: center; }
-                                delogo-pct-touch := TouchArea {
-                                    accessible-role: radio-button;
-                                    accessible-label: "%";
-                                    accessible-checkable: true;
-                                    accessible-checked: !root.delogo-unit-px;
-                                    accessible-enabled: root.delogo-open;
-                                    accessible-item-index: 0;
-                                    accessible-item-count: 2;
-                                    accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
-                                    enabled: root.delogo-open;
-                                    clicked => { root.delogo-unit(false, delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
-                            Rectangle { width: 44px; height: 28px; border-radius: 8px;
-                                background: root.delogo-unit-px ? Palette.accent-fill
-                                    : delogo-px-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                                animate background { duration: root.hover-dur; easing: ease-out; }
-                                Text { accessible-role: none; text: "px"; color: root.delogo-unit-px ? Palette.on-accent : Palette.text; font-size: 14px; font-weight: 600;
-                                       horizontal-alignment: center; vertical-alignment: center; }
-                                delogo-px-touch := TouchArea {
-                                    accessible-role: radio-button;
-                                    accessible-label: "px";
-                                    accessible-checkable: true;
-                                    accessible-checked: root.delogo-unit-px;
-                                    accessible-enabled: root.delogo-open;
-                                    accessible-item-index: 1;
-                                    accessible-item-count: 2;
-                                    accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
-                                    enabled: root.delogo-open;
-                                    clicked => { root.delogo-unit(true, delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
-                        }
-                    }
-                    Text {
-                        accessible-role: text;
-                        accessible-label: root.delogo-error;
-                        accessible-live-region: polite;
-                        height: 18px;
-                        text: root.delogo-error != "" ? root.delogo-error : root.delogo-info;
-                        font-size: 12px;
-                        color: root.delogo-error != "" ? Palette.danger : Palette.text-secondary;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    HorizontalLayout { spacing: 10px;
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? "X (px)" : "X (%)";
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.delogo-focus == 0 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                delogo-x-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? "X (px)" : "X (%)";
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.delogo-open;
-                                    enabled: root.delogo-open;
-                                    text <=> root.delogo-x;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.delogo-preview(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    accepted => { root.delogo-apply(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.delogo-focus = 0; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? "Y (px)" : "Y (%)";
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.delogo-focus == 1 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                delogo-y-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? "Y (px)" : "Y (%)";
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.delogo-open;
-                                    enabled: root.delogo-open;
-                                    text <=> root.delogo-y;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.delogo-preview(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    accepted => { root.delogo-apply(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.delogo-focus = 1; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Width (px)" : "Largeur (px)") : (root.lang-en ? "Width (%)" : "Largeur (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.delogo-focus == 2 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                delogo-w-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? (root.lang-en ? "Width (px)" : "Largeur (px)") : (root.lang-en ? "Width (%)" : "Largeur (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.delogo-open;
-                                    enabled: root.delogo-open;
-                                    text <=> root.delogo-w;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.delogo-preview(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    accepted => { root.delogo-apply(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.delogo-focus = 2; }
-                                    }
-                                } } }
-                        VerticalLayout { horizontal-stretch: 1; spacing: 4px;
-                            Text { accessible-role: none; text: root.delogo-unit-px ? (root.lang-en ? "Height (px)" : "Hauteur (px)") : (root.lang-en ? "Height (%)" : "Hauteur (%)");
-                                   font-size: 14px; color: Palette.text-soft; horizontal-alignment: center; }
-                            Rectangle { height: 36px; border-radius: 8px; background: Palette.veil-08;
-                                border-width: 1px;
-                                border-color: root.delogo-focus == 3 ? Palette.accent : Palette.veil-18;
-                                animate border-color { duration: root.hover-dur; easing: ease-out; }
-                                delogo-h-input := TextInput {
-                                    accessible-role: text-input;
-                                    accessible-label: root.delogo-unit-px ? (root.lang-en ? "Height (px)" : "Hauteur (px)") : (root.lang-en ? "Height (%)" : "Hauteur (%)");
-                                    accessible-value: self.text;
-                                    accessible-enabled: root.delogo-open;
-                                    enabled: root.delogo-open;
-                                    text <=> root.delogo-h;
-                                    font-size: 14px; color: Palette.text;
-                                    horizontal-alignment: center; vertical-alignment: center;
-                                    edited => { root.delogo-preview(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    accepted => { root.delogo-apply(delogo-x-input.text,
-                                        delogo-y-input.text, delogo-w-input.text,
-                                        delogo-h-input.text); }
-                                    changed has-focus => {
-                                        if (self.has-focus) { root.delogo-focus = 3; }
-                                    }
-                                } } }
-                    }
-                    HorizontalLayout { height: 32px; spacing: 10px;
-                        Rectangle { width: 130px; height: 32px; border-radius: 8px;
-                            background: delogo-reset-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Reset" : "Réinitialiser"; color: Palette.text; font-size: 14px;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-reset-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Reset" : "Réinitialiser";
-                                accessible-enabled: root.delogo-open;
-                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
-                                enabled: root.delogo-open;
-                                clicked => { root.delogo-reset(); if (root.delogo-focus == 0) { delogo-x-input.focus(); } else if (root.delogo-focus == 1) { delogo-y-input.focus(); } else if (root.delogo-focus == 2) { delogo-w-input.focus(); } else { delogo-h-input.focus(); } } } }
-                        Rectangle { horizontal-stretch: 1; }
-                        Rectangle { width: 110px; height: 32px; border-radius: 8px;
-                            background: delogo-cancel-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-cancel-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Cancel" : "Annuler";
-                                accessible-enabled: root.delogo-open;
-                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
-                                enabled: root.delogo-open;
-                                clicked => { root.delogo-cancelled(); } } }
-                        Rectangle { width: 120px; height: 32px; border-radius: 8px;
-                            background: delogo-apply-touch.pressed ? Palette.accent-fill-pressed : Palette.accent-fill;
-                            animate background { duration: root.hover-dur; easing: ease-out; }
-                            Text { accessible-role: none; text: root.lang-en ? "Apply" : "Appliquer"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
-                                   horizontal-alignment: center; vertical-alignment: center; }
-                            delogo-apply-touch := TouchArea {
-                                accessible-role: button;
-                                accessible-label: root.lang-en ? "Apply" : "Appliquer";
-                                accessible-enabled: root.delogo-open;
-                                accessible-action-default => { if (root.delogo-open) { self.clicked(); } }
-                                enabled: root.delogo-open;
-                                clicked => { root.delogo-apply(delogo-x-input.text,
-                                    delogo-y-input.text, delogo-w-input.text,
-                                    delogo-h-input.text); } } }
-                    }
-                    Text {
-                        height: 14px;
-                        text: root.lang-en ? "Live preview · Tab: next field · Enter: apply · Esc: cancel" : "Aperçu en direct · Tab : champ suivant · Entrée : appliquer · Échap : annuler";
-                        font-size: 12px; color: Palette.text-secondary;
-                        horizontal-alignment: center; vertical-alignment: center;
-                        overflow: elide;
-                    }
-                }
-            }
-        }
-    }
     // Notice au-dessus des modales : l'OSD normal est sous
-    // les modales (rognage, delogo…), un refus de
+    // les modales, un refus de
     // dépôt y serait invisible et lu comme « dépôt cassé ».
     // Même pilule, aucun TouchArea : les clics traversent.
     Rectangle {
         visible: root.notice-a11y-shown;
         accessible-role: none;
-        opacity: root.notice != "" && (root.crop-open || root.delogo-open
-            || root.delete-open || root.text-edit-open || root.url-open) ? 1 : 0;
+        opacity: root.notice != "" && (root.delete-open
+            || root.text-edit-open || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         y: root.osd-y;

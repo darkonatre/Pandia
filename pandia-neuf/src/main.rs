@@ -11379,6 +11379,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     String::new(), String::new(),
                                     1, false, false, true, false);
                             }
+                            // Ligne d'action « Vérifier
+                            // maintenant » façon Nami
+                            // (kind 9) : bouton puis statut
+                            // « Version X » secondaire,
+                            // aucun champ du modèle.
+                            if row.field_id.as_deref() == Some(
+                                pandia_neuf::settings_window::CHECK_UPDATES_NOW_ID)
+                            {
+                                let label =
+                                    pandia_neuf::settings_window::check_updates_now_label(en);
+                                let version =
+                                    pandia_neuf::version::current();
+                                return panel_row(
+                                    label.to_string(),
+                                    if en {
+                                        format!("{label}, current version {version}")
+                                    } else {
+                                        format!("{label}, version actuelle {version}")
+                                    },
+                                    String::new(),
+                                    format!("Version {version}"),
+                                    9, false, false, false, true);
+                            }
                             let Some(field) = row.field_id.as_deref()
                                 .and_then(|id| pr.field(id)) else {
                                 // Carte périmée : ligne
@@ -12938,6 +12961,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|row| row.field_id.clone()) else {
                     return;
                 };
+                // Bouton « Vérifier maintenant » façon
+                // Nami : même geste manuel que l'entrée
+                // de menu, aucun moteur dupliqué, aucune
+                // persistance, confirmations existantes
+                // gardées. La notice du verdict est
+                // resynchronisée dans cette fenêtre au
+                // rafraîchissement.
+                if field_id
+                    == pandia_neuf::settings_window::CHECK_UPDATES_NOW_ID
+                {
+                    check_updates_manually(&app, &prefs);
+                    refresh();
+                    return;
+                }
                 // Bascule/cycle par identifiant stable,
                 // application immédiate gardée.
                 let mut notice: Option<String> = None;
@@ -21649,6 +21686,43 @@ mod tests {
         ] {
             assert!(main.contains(requis),
                     "branchement mise à jour manuelle absent : {requis}");
+        }
+    }
+
+    #[test]
+    fn bouton_verifier_maintenant_reglages_nami() {
+        // Garde source : le bouton des Réglages complets
+        // (kind 9, section Mises à jour) dispatch vers le
+        // même geste manuel que le menu, sans champ
+        // stocké ni moteur dupliqué ; l'interface le rend
+        // en bouton accessible focusable, statut version
+        // secondaire à côté, contrôles 32 rayon 4.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for requis in [
+            "CHECK_UPDATES_NOW_ID",
+            "check_updates_now_label(en)",
+            "9, false, false, false, true",
+        ] {
+            assert!(main.contains(requis),
+                    "bouton Vérifier maintenant absent : {requis}");
+        }
+        // Deux appels au geste manuel exactement :
+        // entrée de menu et bouton des Réglages.
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        assert_eq!(
+            prod.matches("check_updates_manually(&app, &prefs)")
+                .count(),
+            2,
+            "menu + Réglages, aucun troisième moteur");
+        for requis in [
+            "item.kind == 9",
+            "action-touch := TouchArea",
+        ] {
+            assert!(ui.contains(requis),
+                    "rendu bouton Vérifier absent : {requis}");
         }
     }
 

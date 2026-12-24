@@ -70,6 +70,23 @@ impl SettingsDisplayRow {
 /// et eux seuls : captures d'écran et paquets de mise
 /// à jour. Les autres champs texte gardent l'édition
 /// texte seule, sans bouton en doublon.
+/// Ligne d'action « Vérifier maintenant » des
+/// Préférences façon Nami : section Mises à jour de la
+/// page Général, juste après l'interrupteur de
+/// vérification automatique, bouton puis statut de
+/// version. Ce n'est pas un champ du modèle : aucun
+/// réglage stocké, le clic part vers le même geste
+/// manuel que l'entrée de menu.
+pub const CHECK_UPDATES_NOW_ID: &str =
+    "general.check_updates_now";
+
+/// Libellé du bouton dans la langue de l'interface :
+/// « Check now » chez Nami, « Vérifier maintenant »
+/// en français Pandia.
+pub fn check_updates_now_label(lang_en: bool) -> &'static str {
+    if lang_en { "Check now" } else { "Vérifier maintenant" }
+}
+
 pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
     "general.screenshot_folder",
     "general.update_folder",
@@ -548,6 +565,18 @@ pub fn settings_display_rows_lang(
                 page_title,
                 section_title,
             ));
+            // Bouton « Vérifier maintenant » façon Nami,
+            // juste après l'interrupteur automatique de
+            // la section Mises à jour, et nulle part
+            // ailleurs.
+            if field.id == "general.check_updates" {
+                rows.push(SettingsDisplayRow::field(
+                    CHECK_UPDATES_NOW_ID,
+                    page_index,
+                    page_title,
+                    section_title,
+                ));
+            }
         }
     }
     rows
@@ -951,6 +980,46 @@ mod tests {
 
 
 
+
+    #[test]
+    fn verifier_maintenant_apres_interrupteur_mises_a_jour() {
+        // Façon Nami : une seule ligne d'action, page
+        // Général, section Mises à jour, immédiatement
+        // après l'interrupteur automatique, jamais un
+        // champ du modèle ni une clé stockée.
+        let prefs = Preferences::new();
+        assert!(prefs.field(CHECK_UPDATES_NOW_ID).is_none());
+        let rows = settings_display_rows(&prefs, 0);
+        let ids = field_ids(&rows);
+        let pos = ids.iter()
+            .position(|id| *id == CHECK_UPDATES_NOW_ID)
+            .expect("ligne Vérifier maintenant");
+        assert_eq!(ids[pos - 1], "general.check_updates");
+        assert_eq!(
+            ids.iter()
+                .filter(|id| **id == CHECK_UPDATES_NOW_ID)
+                .count(),
+            1
+        );
+        assert_eq!(rows.iter()
+            .find(|row| row.field_id.as_deref()
+                == Some(CHECK_UPDATES_NOW_ID))
+            .unwrap().section_title, "Mises à jour");
+        for page in 1..prefs.pages.len() {
+            assert!(!field_ids(
+                &settings_display_rows(&prefs, page))
+                .contains(&CHECK_UPDATES_NOW_ID),
+                "page {page} sans bouton");
+        }
+        // Même identifiant et même place en anglais,
+        // libellé traduit, français inchangé.
+        let rows_en =
+            settings_display_rows_lang(&prefs, 0, true);
+        assert_eq!(field_ids(&rows_en), ids);
+        assert_eq!(check_updates_now_label(false),
+                   "Vérifier maintenant");
+        assert_eq!(check_updates_now_label(true), "Check now");
+    }
 
     #[test]
     fn parcourir_deux_champs_dossier_seulement() {

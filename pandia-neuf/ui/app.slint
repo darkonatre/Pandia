@@ -9641,7 +9641,8 @@ export component SettingsWindow inherits Window {
                                 spacing: 10px;
                                 for item[i] in root.rows: Rectangle {
                                     height: item.header ? 20px
-                                        : item.kind == 2 ? 44px : 56px;
+                                        : item.kind == 2 ? 44px
+                                        : item.kind == 9 ? 32px : 56px;
                                     if item.header: Text {
                                         accessible-role: text;
                                         accessible-label: item.accessible-label;
@@ -9666,7 +9667,7 @@ export component SettingsWindow inherits Window {
                                         }
                                         VerticalLayout {
                                             spacing: 4px;
-                                            Text {
+                                            if item.kind != 9: Text {
                                                 accessible-role: none;
                                                 height: 20px;
                                                 text: item.label;
@@ -9714,7 +9715,58 @@ export component SettingsWindow inherits Window {
                                                     vertical-alignment: center;
                                                 }
                                             }
-                                            if item.kind != 2: HorizontalLayout {
+                                            // Bouton « Vérifier
+                                            // maintenant » façon
+                                            // Nami (kind 9) :
+                                            // bouton 32 rayon 4,
+                                            // statut version 12
+                                            // secondaire à 12 px.
+                                            if item.kind == 9: HorizontalLayout {
+                                                height: 32px;
+                                                spacing: 12px;
+                                                alignment: start;
+                                                Rectangle {
+                                                    width: 168px;
+                                                    height: 32px;
+                                                    border-radius: 4px;
+                                                    background: action-touch.has-hover
+                                                        ? Palette.veil-18 : Palette.veil-08;
+                                                    border-width: 1px;
+                                                    border-color: row-focus.has-focus
+                                                        ? Palette.accent : Palette.veil-18;
+                                                    animate background { duration: root.hover-dur; easing: ease-out; }
+                                                    Text {
+                                                        accessible-role: none;
+                                                        text: item.label;
+                                                        font-size: 14px;
+                                                        color: Palette.text;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                    action-touch := TouchArea {
+                                                        accessible-role: button;
+                                                        accessible-label: item.accessible-label;
+                                                        accessible-enabled: item.enabled;
+                                                        accessible-action-default => {
+                                                            if (item.enabled) {
+                                                                self.clicked();
+                                                            }
+                                                        }
+                                                        enabled: item.enabled;
+                                                        clicked => {
+                                                            root.row-clicked(i);
+                                                        }
+                                                    }
+                                                }
+                                                Text {
+                                                    accessible-role: none;
+                                                    text: item.value;
+                                                    font-size: 12px;
+                                                    color: Palette.text-secondary;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+                                            if item.kind != 2 && item.kind != 9: HorizontalLayout {
                                                 height: 32px;
                                                 spacing: 8px;
                                                 Rectangle {
@@ -9797,7 +9849,8 @@ export component SettingsWindow inherits Window {
                                             }
                                         }
                                         settings-row-touch := TouchArea {
-                                            width: item.browse
+                                            width: item.kind == 9 ? 0px
+                                                : item.browse
                                                 ? parent.width - 104px
                                                 : parent.width;
                                             accessible-role: list-item;
@@ -9810,11 +9863,13 @@ export component SettingsWindow inherits Window {
                                             accessible-item-index: i;
                                             accessible-item-count: root.rows.length;
                                             accessible-action-default => {
-                                                if (item.enabled) {
+                                                if (item.enabled
+                                                        && item.kind != 9) {
                                                     root.row-clicked(i);
                                                 }
                                             }
-                                            enabled: item.enabled;
+                                            enabled: item.enabled
+                                                && item.kind != 9;
                                             clicked => { root.row-clicked(i); }
                                         }
                                     }

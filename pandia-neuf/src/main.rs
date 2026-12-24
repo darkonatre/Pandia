@@ -23277,6 +23277,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .sync_window_chrome(
                             window_hwnd(&app),
                             bar_h_px,
+                            (pandia_neuf::window_chrome::titlebar_row_h(
+                                app.get_k())
+                                * scale)
+                                .round() as i32,
                             reserve_px,
                             max_btn_w_px,
                             snap_enabled,

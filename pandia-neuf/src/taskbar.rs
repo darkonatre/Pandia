@@ -605,6 +605,7 @@ impl Taskbar {
         &mut self,
         hwnd: isize,
         bar_h_px: i32,
+        row_h_px: i32,
         caption_reserve_px: i32,
         max_btn_w_px: i32,
         snap_enabled: bool,
@@ -614,6 +615,7 @@ impl Taskbar {
             self.inner.sync_window_chrome(
                 hwnd,
                 bar_h_px,
+                row_h_px,
                 caption_reserve_px,
                 max_btn_w_px,
                 snap_enabled,
@@ -624,6 +626,7 @@ impl Taskbar {
             let _ = (
                 hwnd,
                 bar_h_px,
+                row_h_px,
                 caption_reserve_px,
                 max_btn_w_px,
                 snap_enabled,
@@ -977,6 +980,8 @@ mod win {
     /// 36/178 × DPI dans le hit-test.
     static CHROME_BAR_H_PX: std::sync::atomic::AtomicI32 =
         std::sync::atomic::AtomicI32::new(0);
+    static CHROME_ROW_H_PX: std::sync::atomic::AtomicI32 =
+        std::sync::atomic::AtomicI32::new(0);
     static CHROME_RESERVE_PX: std::sync::atomic::AtomicI32 =
         std::sync::atomic::AtomicI32::new(0);
     /// Snap Layouts : largeur physique du bouton
@@ -1106,7 +1111,7 @@ mod win {
         }
         let dpi = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32;
         let scale = dpi / 96.0;
-        let bar_h = CHROME_BAR_H_PX.load(Ordering::Relaxed);
+        let bar_h = CHROME_ROW_H_PX.load(Ordering::Relaxed);
         let btn_w = CHROME_MAX_BTN_W_PX.load(Ordering::Relaxed);
         crate::window_chrome::maximize_hit(
             (point.x - rect.left) as f32,
@@ -1115,7 +1120,7 @@ mod win {
             if bar_h > 0 {
                 bar_h as f32
             } else {
-                crate::window_chrome::MENU_BAR_H * scale
+                crate::window_chrome::TITLEBAR_ROW_H * scale
             },
             if btn_w > 0 {
                 btn_w as f32
@@ -1817,6 +1822,7 @@ mod win {
             &mut self,
             hwnd: isize,
             bar_h_px: i32,
+            row_h_px: i32,
             caption_reserve_px: i32,
             max_btn_w_px: i32,
             snap_enabled: bool,
@@ -1825,6 +1831,7 @@ mod win {
                 return (false, false);
             }
             CHROME_BAR_H_PX.store(bar_h_px, Ordering::Relaxed);
+            CHROME_ROW_H_PX.store(row_h_px, Ordering::Relaxed);
             CHROME_RESERVE_PX
                 .store(caption_reserve_px, Ordering::Relaxed);
             CHROME_MAX_BTN_W_PX

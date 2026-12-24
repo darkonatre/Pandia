@@ -43,9 +43,12 @@ pub const PIN_ZONE_W: f32 = 40.0;
 pub const MUSIC_PIN_ZONE_W: f32 = 32.0;
 /// Hauteur de la ligne unique (miroir
 /// `menu-bar-h` dans `ui/app.slint`).
-pub const MENU_BAR_H: f32 = 36.0;
+pub const MENU_BAR_H: f32 = 44.0;
 /// Hauteur compacte de la ligne unique.
 pub const MENU_BAR_H_COMPACT: f32 = 32.0;
+/// Rangée interactive titlebar Nami : captions 46×32
+/// en haut des 44, le bas n'est que respiration/dégradé.
+pub const TITLEBAR_ROW_H: f32 = 32.0;
 /// Épaisseur de tirage des bords gauche/droit/bas,
 /// en points logiques (convertie en pixels physiques
 /// par le DPI côté Windows).
@@ -88,6 +91,12 @@ pub fn caption_btn_w(music_or_mini: bool, k: f32) -> f32 {
 pub fn menu_bar_h(compact: bool, k: f32) -> f32 {
     let base = if compact { MENU_BAR_H_COMPACT } else { MENU_BAR_H };
     base * k.max(0.1)
+}
+
+/// Hauteur de la rangée captions (hit-test Snap) :
+/// 32 × k, jamais les 44 du dégradé.
+pub fn titlebar_row_h(k: f32) -> f32 {
+    TITLEBAR_ROW_H * k.max(0.1)
 }
 
 /// Le geste de barre est-il devenu un glisser de
@@ -282,8 +291,9 @@ mod tests {
         // Musique/mini : réserve fixe, l'échelle
         // d'interface ne gonfle pas le carré.
         assert_eq!(caption_reserve(true, 1.5), 128.0);
-        assert_eq!(menu_bar_h(false, 1.0), 36.0);
+        assert_eq!(menu_bar_h(false, 1.0), 44.0);
         assert_eq!(menu_bar_h(true, 1.0), 32.0);
+        assert_eq!(titlebar_row_h(1.0), 32.0);
     }
 
     #[test]

@@ -560,7 +560,7 @@ pub fn chrome_density(compact: bool) -> ChromeDensity {
             osc_seek_h: 28.0,
             osc_pad_bottom: 8.0,
             osc_dock_seek_y: 14.0,
-            menu_bar_h: 36.0,
+            menu_bar_h: 44.0,
             menu_bar_font: 14.0,
             menu_row_h: 28.0,
             menu_row_font: 14.0,
@@ -1839,10 +1839,10 @@ mod tests {
             "height: (root.osc-floating-video ? 26px : 20px) * root.k;",
             "+ (root.osc-floating-video ? 1px * root.k : 0px);",
             // Haut-parleur et PiP ramenés à 16, contours
-            // harmonisés à 1,6 en flottante.
+            // harmonisés, engrenage régulier 1,25.
             "width: (root.osc-floating-video ? 16px : 20px) * root.k;",
             "width: (root.osc-floating-video ? 16px : 18px) * root.k;",
-            "stroke-width: root.osc-floating-video ? 1.6px : 1.7px;",
+            "stroke-width: 1.25px;",
             "stroke-width: root.osc-floating-video ? 1.6px : 1.8px;",
             // Playlist centrée exactement sur sa hauteur.
             "y: (parent.height - 14px * root.k) / 2;",
@@ -2288,9 +2288,9 @@ mod tests {
         assert_eq!(normal.osc_dock_h, 44.0);
         assert_eq!(normal.osc_row_y, 8.0);
         assert_eq!(normal.osc_dock_row_y, 7.0);
-        assert_eq!(normal.menu_bar_h, 36.0);
+        assert_eq!(normal.menu_bar_h, 44.0);
         assert_eq!(normal.menu_row_h, 28.0);
-        assert_eq!(normal.osc_top_y(), 36.0);
+        assert_eq!(normal.osc_top_y(), 44.0);
         assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 28.0);
         assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 28.0 + 18.0);
         // Largeur continue, aucune rupture de seuil :
@@ -2429,7 +2429,7 @@ mod tests {
         for requis in [
             "property <length> osc-float-h: (root.compact-interface ? 76px : 86px) * root.k;",
             "property <length> osc-dock-h: (root.compact-interface ? 38px : 44px) * root.k;",
-            "property <length> menu-bar-h: (root.compact-interface ? 32px : 36px) * root.k;",
+            "property <length> menu-bar-h: (root.compact-interface ? 32px : 44px) * root.k;",
             "property <length> osc-top-y: root.menu-bar-h;",
             "property <length> music-bottom-h: (root.compact-interface ? 88px : 96px) * root.k;",
             "height: root.music-mode ? root.music-bottom-h : root.osc-docked-video ? root.osc-dock-h : root.osc-float-h;",

@@ -380,59 +380,6 @@ pub fn parse_goto_time(text: &str) -> Option<f64> {
     Some(total)
 }
 
-/// Contenu `.m3u` d'une liste de lecture : en-tête
-/// `#EXTM3U`, puis pour chaque élément une ligne
-/// `#EXTINF:<durée ou -1>,<titre>` quand un titre ou
-/// une durée est connu, et le chemin ou l'adresse.
-/// La boucle sauvegarde → réouverture garde donc les
-/// titres lus à l'import (et ceux affichés dans la
-/// sidebar). Aucun attribut IPTV n'est réécrit
-/// (groupe, logo, en-têtes HTTP supprimés le
-/// 24 déc. 2026, absents de Nami).
-/// Assainissement à l'écriture comme à la lecture :
-/// un titre ne peut ni injecter de fausse entrée par
-/// un saut de ligne, ni réintroduire d'identifiants
-/// d'adresse ; les sauts de ligne d'un chemin sont
-/// retirés pour ne pas casser le format ; l'adresse
-/// elle-même est écrite telle quelle, identifiants
-/// compris, sinon le flux ne se rouvrirait pas
-/// (c'est le fichier de l'utilisateur, seul le titre
-/// affiché est nettoyé). Un chemin relatif commençant
-/// par `#` est préfixé `./` pour ne pas être relu
-/// comme une directive.
-pub fn playlist_m3u<'a>(
-    entries: impl IntoIterator<Item = (
-        &'a str, &'a str, Option<f64>,
-    )>,
-) -> String {
-    let mut out = String::from("#EXTM3U\n");
-    for (path, title, duration_secs) in entries {
-        let clean: String = path.chars()
-            .filter(|c| *c != '\n' && *c != '\r').collect();
-        if clean.trim().is_empty() {
-            continue;
-        }
-        let title = crate::launch::sanitize_playlist_title(title);
-        let duration = duration_secs
-            .filter(|d| d.is_finite() && *d > 0.0
-                && *d <= crate::launch::MAX_PLAYLIST_DURATION_SECS)
-            .map(|d| (d.round() as i64).max(1));
-        if title.is_some() || duration.is_some() {
-            out.push_str(&format!(
-                "#EXTINF:{},{}\n",
-                duration.unwrap_or(-1),
-                title.as_deref().unwrap_or(""),
-            ));
-        }
-        if clean.starts_with('#') {
-            out.push_str("./");
-        }
-        out.push_str(&clean);
-        out.push('\n');
-    }
-    out
-}
-
 #[cfg(test)]
 mod menu_registry_tests {
     use super::*;
@@ -904,7 +851,7 @@ mod menu_registry_tests {
     }
 
     #[test]
-    fn aller_a_et_m3u() {
+    fn aller_a() {
         assert_eq!(parse_goto_time("90"), Some(90.0));
         assert_eq!(parse_goto_time("1:30"), Some(90.0));
         assert_eq!(parse_goto_time("1:02:03"), Some(3723.0));
@@ -912,103 +859,6 @@ mod menu_registry_tests {
         assert_eq!(parse_goto_time("2:00.5"), Some(120.5));
         for invalide in ["", "abc", "-5", "1:60", "1:2:3:4", "1:", ":30", "NaN", "inf"] {
             assert_eq!(parse_goto_time(invalide), None, "{invalide:?}");
-        }
-        assert_eq!(
-            playlist_m3u([
-                ("/films/a.mkv", "", None),
-                ("https://exemple.test/v", "", None),
-                ("", "Sans chemin", None),
-                ("/films/b
-.mkv", "", None),
-            ]),
-            "#EXTM3U
-/films/a.mkv
-https://exemple.test/v
-/films/b.mkv
-"
-        );
-    }
-    #[test]
-    fn m3u_extinf_aller_retour_titres_et_durees() {
-        // Sauvegarde puis réouverture : titres (virgules
-        // comprises) et durées survivent, durée inconnue
-        // écrite -1 et relue inconnue.
-        let content = playlist_m3u([
-            ("/films/ep1.mkv", "Épisode 1, le début", Some(3723.4)),
-            ("https://exemple.test/flux", "Flux direct", None),
-            ("/films/ep2.mkv", "Sans durée", Some(-5.0)),
-            ("/films/ep3.mkv", "", Some(60.0)),
-            ("/films/ep4.mkv", "Durée absurde", Some(10_000_001.0)),
-        ]);
-        assert_eq!(content, concat!(
-            "#EXTM3U\n",
-            "#EXTINF:3723,Épisode 1, le début\n/films/ep1.mkv\n",
-            "#EXTINF:-1,Flux direct\nhttps://exemple.test/flux\n",
-            "#EXTINF:-1,Sans durée\n/films/ep2.mkv\n",
-            "#EXTINF:60,\n/films/ep3.mkv\n",
-            // Même borne qu'à l'import : jamais une durée
-            // écrite que la réouverture rejetterait.
-            "#EXTINF:-1,Durée absurde\n/films/ep4.mkv\n",
-        ));
-        let entries = crate::launch::parse_playlist_entries(&content, false);
-        assert_eq!(entries.len(), 5);
-        assert_eq!(entries[0].title.as_deref(),
-            Some("Épisode 1, le début"));
-        assert_eq!(entries[0].duration_secs, Some(3723.0));
-        assert_eq!(entries[1].title.as_deref(), Some("Flux direct"));
-        assert_eq!(entries[1].duration_secs, None);
-        assert_eq!(entries[2].duration_secs, None);
-        assert_eq!(entries[3].title, None);
-        assert_eq!(entries[3].duration_secs, Some(60.0));
-        assert_eq!(entries[3].display_title(), "ep3");
-        assert_eq!(entries[4].duration_secs, None);
-    }
-
-    #[test]
-    fn m3u_export_assainit_titre_et_chemin() {
-        // Un titre piégé ne crée pas de fausse entrée et
-        // ne réexporte pas d'identifiants ; un chemin
-        // commençant par # reste relisible comme chemin.
-        let content = playlist_m3u([
-            ("/films/a.mkv",
-             "Titre\n#EXTINF:1,Injecté\n/films/evil.mkv", None),
-            ("https://user:secret@exemple.test/v",
-             "https://user:secret@exemple.test/v", None),
-            ("#film.mkv", "Dièse", None),
-        ]);
-        let entries = crate::launch::parse_playlist_entries(&content, false);
-        assert_eq!(entries.len(), 3, "{content}");
-        assert_eq!(entries[0].path, "/films/a.mkv");
-        // Le titre exporté ne contient pas le secret ;
-        // l'adresse complète reste sur sa propre ligne,
-        // sinon le flux ne se rouvrirait pas.
-        assert!(content.contains(
-            "#EXTINF:-1,https://exemple.test/v\n"), "{content}");
-        assert_eq!(entries[2].path, "./#film.mkv");
-        assert_eq!(entries[2].title.as_deref(), Some("Dièse"));
-    }
-
-    #[test]
-    fn m3u_export_sans_attribut_iptv() {
-        // IPTV supprimée (24 déc. 2026) : l'export
-        // n'écrit ni groupe, ni logo, ni directive
-        // d'en-tête HTTP, seulement titre et durée.
-        let content = playlist_m3u([
-            ("https://exemple.test/a.m3u8", "Chaîne A", None),
-            ("/films/a.mkv", "Film", Some(60.0)),
-        ]);
-        assert_eq!(content, concat!(
-            "#EXTM3U\n",
-            "#EXTINF:-1,Chaîne A\nhttps://exemple.test/a.m3u8\n",
-            "#EXTINF:60,Film\n/films/a.mkv\n"));
-        for absent in [
-            concat!("group-", "title"),
-            concat!("tvg-", "logo"),
-            concat!("#EXT", "VLCOPT"),
-            concat!("#KODI", "PROP"),
-        ] {
-            assert!(!content.contains(absent),
-                "attribut IPTV exporté : {absent}");
         }
     }
 }

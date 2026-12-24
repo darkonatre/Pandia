@@ -629,7 +629,7 @@ impl Playlist {
         // Défense en profondeur : même si un futur appelant
         // oublie l'assainissement de lecture de liste, aucun
         // titre stocké ne porte de contrôle ni d'identifiant
-        // d'adresse (l'export réassainit aussi).
+        // d'adresse.
         if let Some(title) =
             crate::launch::sanitize_playlist_title(&item.title)
         {

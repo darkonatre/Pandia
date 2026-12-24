@@ -21014,6 +21014,27 @@ mod tests {
     }
 
     #[test]
+    fn export_playlist_m3u_purge_regle1_nami() {
+        // Export playlist .m3u absent de Nami, purgé
+        // (règle n°1) : la génération du contenu n'avait
+        // aucun appelant hors ses tests, aucune surface
+        // ne l'ouvrait. Import .m3u/.m3u8/.pls,
+        // assainissement des titres et borne de durée
+        // gardés car utilisés à l'import.
+        let actions = include_str!("actions.rs");
+        let absent = concat!("playlist", "_m3u");
+        assert!(!actions.contains(absent),
+                "export m3u orphelin : {absent}");
+        let launch = include_str!("launch.rs");
+        for requis in ["parse_playlist_entries",
+                       "sanitize_playlist_title",
+                       "MAX_PLAYLIST_DURATION_SECS"] {
+            assert!(launch.contains(requis),
+                    "voisin import absent : {requis}");
+        }
+    }
+
+    #[test]
     fn filtres_enregistres_purges_et_modale_edition_inerte() {
         // Filtres enregistrés absents de Nami, purgés en
         // profondeur (règle n°1) : module, magasin,

@@ -91,13 +91,12 @@ pub fn mpv_loadfile_insert_at_args(
 
 /// Longueur maximale d'un titre de liste gardé : un titre
 /// d'épisode tient largement, un fichier piégé ne doit pas
-/// gonfler l'interface ni l'export.
+/// gonfler l'interface.
 pub const MAX_PLAYLIST_TITLE_CHARS: usize = 300;
 
-/// Assainit un titre venu d'une liste (ou destiné à
-/// l'export) : caractères de contrôle (sauts de ligne
-/// compris, qui injecteraient de fausses entrées dans un
-/// `.m3u` réenregistré) remplacés par des espaces, espaces
+/// Assainit un titre venu d'une liste : caractères de
+/// contrôle (sauts de ligne compris) remplacés par des
+/// espaces, espaces
 /// de bord retirés, longueur bornée, et identifiants
 /// d'adresse retirés — un titre `#EXTINF` qui recopierait
 /// `https://user:secret@hôte/…` ne doit pas réintroduire
@@ -137,11 +136,9 @@ fn scrub_url_userinfo(text: &str) -> String {
 
 /// Durée annoncée par une liste : `-1` (inconnue, la
 /// convention EXTINF/PLS), 0, négative, non finie ou
-/// absurdement grande = inconnue, jamais affichée ni
-/// réexportée comme un fait.
-/// Borne commune import/export d'une durée annoncée
-/// (~115 jours) : l'export ne doit pas écrire une durée
-/// que la réouverture rejetterait comme inconnue.
+/// absurdement grande = inconnue, jamais affichée
+/// comme un fait. Borne d'import d'une durée annoncée
+/// (~115 jours).
 pub const MAX_PLAYLIST_DURATION_SECS: f64 = 10_000_000.0;
 
 fn playlist_duration(raw: &str) -> Option<f64> {
@@ -2432,7 +2429,7 @@ mod tests {
     #[test]
     fn titres_assainis_secrets_et_longueur() {
         // Sauts de ligne et contrôles : jamais d'injection
-        // de fausse entrée à la réexportation.
+        // de fausse entrée dans l'interface.
         assert_eq!(
             sanitize_playlist_title("Titre\n#EXTINF:1,Injecté\r\nx.mkv"),
             Some("Titre #EXTINF:1,Injecté  x.mkv".to_string()));

@@ -21,6 +21,12 @@ pub const OSC_PLAY_BTN: f32 = 40.0;
 pub const OSC_ICON: f32 = 16.0;
 pub const OSC_PLAY_ICON: f32 = 26.0;
 pub const SIDEBAR_W: f32 = 360.0;
+/// Onglets sidebar remodelés : valeurs relevées seules,
+/// rendu redessiné maison dans app.slint, aucun asset
+/// copié. Texte 14 régulier, indicateur 16x3 rayon 1,5.
+pub const SIDEBAR_TAB_INDICATOR_W: f32 = 16.0;
+pub const SIDEBAR_TAB_INDICATOR_H: f32 = 3.0;
+pub const SIDEBAR_TAB_INDICATOR_R: f32 = 1.5;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
 pub const WELCOME_W: f32 = 560.0;
@@ -1853,6 +1859,26 @@ mod tests {
         assert!(!ui.contains(
             "x: (parent.width - 16px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;"),
             "ancien centrage playlist revenu");
+    }
+    #[test]
+    fn garde_ui_onglets_sidebar_nami() {
+        assert_eq!(
+            (SIDEBAR_TAB_INDICATOR_W, SIDEBAR_TAB_INDICATOR_H, SIDEBAR_TAB_INDICATOR_R),
+            (16.0, 3.0, 1.5)
+        );
+        assert_eq!((PANEL_TAB_H, PANEL_TAB_FONT), (34.0, 14.0));
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "width: 16px; height: 3px; border-radius: 1.5px;",
+            "opacity: tab-touch.pressed ? 0.7 : 1;",
+            "color: i == root.tab || tab-touch.has-hover ? Palette.text : Palette.text-secondary;",
+            "font-size: root.panel-tab-font; font-weight: 400;",
+        ] {
+            assert!(ui.contains(requis), "garde onglets sidebar absente : {requis}");
+        }
+        assert!(!ui.contains(
+            "background: i == root.tab ? Palette.accent-fill : tab-touch.has-hover"),
+            "ancienne pilule onglet revenue");
     }
     #[test]
     fn osc_deplacable_defaut_et_aimant_centre() {

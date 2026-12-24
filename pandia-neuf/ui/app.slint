@@ -1568,7 +1568,7 @@ component SidebarPanel inherits Rectangle {
         HorizontalLayout {
             visible: !root.music-expanded;
             height: root.music-expanded ? 0px : root.panel-header-h; spacing: root.compact ? 6px : 8px;
-            Text { accessible-role: none; text: root.title; font-size: root.panel-title-font; font-weight: 700; color: Palette.text;
+            Text { accessible-role: none; text: root.title; font-size: root.panel-title-font; font-weight: 600; color: Palette.text;
                    vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
             // Compteur playlist dans l'en-tête, jamais
             // dans le pied saturé de boutons (capture
@@ -1587,8 +1587,8 @@ component SidebarPanel inherits Rectangle {
                     font-weight: 600;
                     color: Palette.text-secondary;
                     vertical-alignment: center; } }
-            Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: root.panel-header-h / 2;
-                background: close-touch.has-hover ? Palette.veil-18 : Palette.veil-08;
+            Rectangle { width: root.panel-header-h; height: root.panel-header-h; border-radius: 8px;
+                background: close-touch.has-hover ? Palette.veil-15 : transparent;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 DrawnGlyph { kind: 0; glyph-color: Palette.text;
                              glyph-size: root.compact ? 11px : 13px;
@@ -1605,15 +1605,32 @@ component SidebarPanel inherits Rectangle {
             accessible-role: tab-list;
             accessible-label: root.title;
             accessible-item-count: root.tabs.length;
-            height: root.tabs.length > 0 ? root.panel-tab-h : 0px; spacing: root.compact ? 4px : 6px;
+            height: root.tabs.length > 0 ? root.panel-tab-h : 0px; spacing: 0px;
             opacity: root.tabs.length > 0 ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+            // Onglets sidebar remodelés Nami, valeurs
+            // relevées seules : texte 14 régulier, fond
+            // transparent, inactif secondaire, actif plein,
+            // indicateur 16x3 rayon 1,5 centré en bas,
+            // survol texte plein, appui opacité 0,7.
+            // Couleurs monochromes Pandia, aucun asset copié.
             for tab[i] in root.tabs: Rectangle {
-                horizontal-stretch: 1; height: root.panel-tab-h; border-radius: root.panel-tab-h / 2;
-                background: i == root.tab ? Palette.accent-fill : tab-touch.has-hover ? Palette.veil-15 : Palette.veil-08;
-                animate background { duration: root.tabs-dur; easing: ease-in-out; }
-                Text { accessible-role: none; text: tab; font-size: root.panel-tab-font; color: i == root.tab ? Palette.on-accent : Palette.text;
+                horizontal-stretch: 1; height: root.panel-tab-h;
+                background: transparent;
+                Text { accessible-role: none; text: tab; font-size: root.panel-tab-font; font-weight: 400;
+                       color: i == root.tab || tab-touch.has-hover ? Palette.text : Palette.text-secondary;
+                       opacity: tab-touch.pressed ? 0.7 : 1;
+                       animate color { duration: root.tabs-dur; easing: ease-in-out; }
+                       animate opacity { duration: root.hover-dur; easing: ease-out; }
                        horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                Rectangle {
+                    width: 16px; height: 3px; border-radius: 1.5px;
+                    x: (parent.width - self.width) / 2;
+                    y: parent.height - self.height;
+                    background: Palette.accent-fill;
+                    opacity: i == root.tab ? 1 : 0;
+                    animate opacity { duration: root.tabs-dur; easing: ease-in-out; }
+                }
                 tab-touch := TouchArea {
                     accessible-role: AccessibleRole.tab;
                     accessible-label: tab;

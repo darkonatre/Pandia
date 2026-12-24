@@ -27,6 +27,32 @@ pub const SIDEBAR_W: f32 = 360.0;
 pub const SIDEBAR_TAB_INDICATOR_W: f32 = 16.0;
 pub const SIDEBAR_TAB_INDICATOR_H: f32 = 3.0;
 pub const SIDEBAR_TAB_INDICATOR_R: f32 = 1.5;
+/// Menus et Réglages remodelés : valeurs relevées
+/// seules, rendu redessiné maison dans app.slint,
+/// aucun code ni asset copié. Panneau menu 8, ligne
+/// 4, inset x4 y2 concentrique (8 - 4 = 4), hauteur
+/// de ligne gardée 28/24. Réglages : groupe et
+/// modale 8, contrôles (recherche, Parcourir, bouton
+/// par défaut, champ et boutons de modale) 4.
+/// Exceptions fonctionnelles gardées précisément :
+/// pilules catégorie/interrupteur/effacer, tuile
+/// icône 7, scrollbar 2. Pas de clip sur les groupes
+/// Réglages : leur fond déborde de -4 vers la ligne
+/// précédente pour le groupe continu, un clip
+/// casserait cette continuité ; les panneaux menus,
+/// sans ombre, portent clip: true.
+pub const MENU_PANEL_RADIUS: f32 = 8.0;
+pub const MENU_ROW_RADIUS: f32 = 4.0;
+pub const MENU_INSET_X: f32 = 4.0;
+pub const MENU_INSET_Y: f32 = 2.0;
+pub const SETTINGS_GROUP_RADIUS: f32 = 8.0;
+pub const SETTINGS_CONTROL_RADIUS: f32 = 4.0;
+pub const SETTINGS_MODAL_RADIUS: f32 = 8.0;
+pub const SETTINGS_TILE_RADIUS: f32 = 7.0;
+pub const SETTINGS_SCROLLBAR_RADIUS: f32 = 2.0;
+pub const SETTINGS_SWITCH_RADIUS: f32 = 12.0;
+pub const SETTINGS_SWITCH_THUMB_RADIUS: f32 = 10.0;
+pub const SETTINGS_CLEAR_RADIUS: f32 = 13.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
 pub const WELCOME_W: f32 = 560.0;
@@ -630,14 +656,15 @@ impl ChromeDensity {
     }
 
     /// Hauteur totale d'un panneau de menu natif :
-    /// marges 6 + 6, aucun en-tête répété, lignes en px
+    /// marges 2 + 2, aucun en-tête répété, lignes en px
     /// logiques non gonflées par le facteur proportionnel
     /// de la fenêtre (le zoom Windows s'applique déjà).
     /// Même formule que `MenuPanel` en Slint. Le paramètre
     /// Séparateurs en demi-rangée de 9, comme les menus natifs.
     pub fn menu_panel_h(&self, rows: usize, separators: usize) -> f32 {
         let separators = separators.min(rows);
-        12.0 + (rows - separators) as f32 * self.menu_row_h
+        2.0 * MENU_INSET_Y
+            + (rows - separators) as f32 * self.menu_row_h
             + separators as f32 * 9.0
     }
 
@@ -1767,6 +1794,17 @@ pub fn clamp_window_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Tranche source entre deux marqueurs, pour les
+    /// gardes ciblées par composant (jamais globales).
+    fn section<'a>(ui: &'a str, debut: &str, fin: &str)
+        -> &'a str {
+        let a = ui.find(debut)
+            .unwrap_or_else(|| panic!("début absent : {debut}"));
+        let b = ui[a..].find(fin)
+            .unwrap_or_else(|| panic!("fin absente : {fin}"))
+            + a;
+        &ui[a..b]
+    }
     #[test]
     fn echelle_unique_chez_redouane() {
         // 1920 : plus de gonflement viewport. OSC à sa
@@ -1880,6 +1918,129 @@ mod tests {
             "background: i == root.tab ? Palette.accent-fill : tab-touch.has-hover"),
             "ancienne pilule onglet revenue");
     }
+    #[test]
+    fn garde_ui_menus_reglages_rayons() {
+        // Constantes et concentricité panneau/ligne.
+        assert_eq!(
+            (MENU_PANEL_RADIUS, MENU_ROW_RADIUS,
+             MENU_INSET_X, MENU_INSET_Y),
+            (8.0, 4.0, 4.0, 2.0));
+        assert_eq!(MENU_PANEL_RADIUS - MENU_INSET_X,
+            MENU_ROW_RADIUS);
+        assert_eq!(
+            (SETTINGS_GROUP_RADIUS, SETTINGS_CONTROL_RADIUS,
+             SETTINGS_MODAL_RADIUS),
+            (8.0, 4.0, 8.0));
+        // Exceptions fonctionnelles gardées, listées.
+        assert_eq!(
+            (SETTINGS_TILE_RADIUS, SETTINGS_SCROLLBAR_RADIUS,
+             SETTINGS_SWITCH_RADIUS,
+             SETTINGS_SWITCH_THUMB_RADIUS,
+             SETTINGS_CLEAR_RADIUS),
+            (7.0, 2.0, 12.0, 10.0, 13.0));
+        // Hauteur de ligne gardée, panneau 4 + lignes.
+        assert_eq!(chrome_density(false).menu_row_h, 28.0);
+        assert_eq!(chrome_density(true).menu_row_h, 24.0);
+        assert_eq!(chrome_density(false).menu_panel_h(1, 0),
+            32.0);
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        // Sections ciblées, jamais un grep global : le
+        // même rayon ailleurs (OSC, accueil, sidebar)
+        // ne doit ni passer ni casser cette garde.
+        let menu = section(&ui, "component MenuPanel",
+            "component OsdActionButton");
+        for requis in [
+            "border-radius: 8px;",
+            "clip: true;",
+            "GlassBevel { bevel-radius: 8px;",
+            "x: 4px; y: 2px; width: parent.width - 8px; height: parent.height - 4px;",
+            "height: item.separator ? 9px : root.row-h; border-radius: 4px;",
+            "x: 8px; width: parent.width - 16px;",
+        ] {
+            assert!(menu.contains(requis),
+                "garde menu absente : {requis}");
+        }
+        for interdit in ["border-radius: 10px;",
+            "bevel-radius: 10px", "border-radius: 6px;",
+            "x: 6px; y: 6px;"] {
+            assert!(!menu.contains(interdit),
+                "ancien rayon menu revenu : {interdit}");
+        }
+        let history = section(&ui,
+            "export component HistoryWindow",
+            "export component SettingsWindow");
+        for requis in [
+            "height: 182px;",
+            "root.height - 190px",
+            "border-radius: 8px;",
+            "clip: true;",
+            "padding-left: 4px; padding-right: 4px;",
+            "padding-top: 2px; padding-bottom: 2px;",
+            "height: 34px;\n                        border-radius: 4px;",
+            // Anneau focus modale suppression déjà
+            // concentrique : bouton 8 + décalage 3 = 11.
+            "border-radius: 11px; border-width: 2px;",
+        ] {
+            assert!(history.contains(requis),
+                "garde historique absente : {requis}");
+        }
+        for interdit in ["height: 196px;",
+            "root.height - 204px"] {
+            assert!(!history.contains(interdit),
+                "ancienne géométrie historique : {interdit}");
+        }
+        let settings = section(&ui,
+            "export component SettingsWindow",
+            "export component LogWindow");
+        for requis in [
+            // Recherche champ 4, hauteur gardée 34.
+            "height: 34px;\n                        border-radius: 4px;",
+            // Groupe continu coins 8/0.
+            "item.group-first ? 8px : 0px",
+            "item.group-last ? 8px : 0px",
+            // Parcourir, état vide, bouton par défaut.
+            "border-radius: 4px;\n                                    background: browse-touch.has-hover",
+            "height: 96px;\n                            border-radius: 8px;",
+            "height: 38px;\n                        border-radius: 4px;",
+            // Modale 8, champ et boutons 4.
+            "height: 196px;",
+            "border-radius: 8px;\n                background: Palette.surface-3;",
+            "height: 38px;\n                        border-radius: 4px;\n                        background: Palette.veil-08;",
+            "width: 110px; height: 34px;\n                            border-radius: 4px;",
+            // Exceptions gardées précisément.
+            "border-radius: self.height / 2;",
+            "width: 24px; height: 24px;\n                                    border-radius: 7px;",
+            "width: 44px; height: 24px;\n                                border-radius: 12px;",
+            "width: 20px; height: 20px;\n                                    border-radius: 10px;",
+            "width: 26px; height: 26px;\n                            y: (parent.height - self.height) / 2;\n                            border-radius: 13px;",
+            "border-radius: 2px;\n                    background: Palette.veil-55;",
+        ] {
+            assert!(settings.contains(requis),
+                "garde réglages absente : {requis}");
+        }
+        // Comptages ciblés dans la section Réglages.
+        assert_eq!(settings.matches(
+            "item.group-first ? 8px : 0px").count(), 2);
+        assert_eq!(settings.matches(
+            "item.group-last ? 8px : 0px").count(), 2);
+        assert_eq!(settings.matches(
+            "width: 110px; height: 34px;\n                            border-radius: 4px;")
+            .count(), 2);
+        for interdit in ["border-radius: 17px;",
+            "item.group-first ? 10px",
+            "item.group-last ? 10px",
+            "border-radius: 9px;",
+            "border-radius: 13px;\n                background: Palette.surface-3;"] {
+            assert!(!settings.contains(interdit),
+                "ancien rayon réglages revenu : {interdit}");
+        }
+        // Pas de clip groupe : débordement -4 continu.
+        assert!(settings.contains("y: item.group-first ? 0px : -4px;"));
+        assert!(!settings.contains("clip: true;"),
+            "clip réglages casserait le groupe continu");
+    }
+
     #[test]
     fn osc_deplacable_defaut_et_aimant_centre() {
         // Défaut IINA : centre 0,5 / bas 0,9, assaini.
@@ -2317,8 +2478,8 @@ mod tests {
         assert_eq!(normal.menu_bar_h, 44.0);
         assert_eq!(normal.menu_row_h, 28.0);
         assert_eq!(normal.osc_top_y(), 44.0);
-        assert_eq!(normal.menu_panel_h(5, 0), 12.0 + 5.0 * 28.0);
-        assert_eq!(normal.menu_panel_h(7, 2), 12.0 + 5.0 * 28.0 + 18.0);
+        assert_eq!(normal.menu_panel_h(5, 0), 4.0 + 5.0 * 28.0);
+        assert_eq!(normal.menu_panel_h(7, 2), 4.0 + 5.0 * 28.0 + 18.0);
         // Largeur continue, aucune rupture de seuil :
         // carré musique 300, fenêtre étroite, plein écran.
         assert_eq!(ChromeDensity::menu_panel_w(300.0), 276.0);
@@ -2347,7 +2508,7 @@ mod tests {
         assert!(compact.menu_row_h < normal.menu_row_h);
         assert!(compact.menu_row_font < normal.menu_row_font);
         assert_eq!(compact.osc_top_y(), 32.0);
-        assert_eq!(compact.menu_panel_h(5, 0), 12.0 + 5.0 * 24.0);
+        assert_eq!(compact.menu_panel_h(5, 0), 4.0 + 5.0 * 24.0);
         assert_eq!(compact.osc_seek_y(), 46.0);
         // Zone basse musique permanente 96 → 88 en
         // compact, progression 72 → 66, marge basse
@@ -2375,7 +2536,7 @@ mod tests {
             assert!(d.osc_row_y + d.osc_row_h <= d.osc_seek_y(),
                 "rangées OSC sans recouvrement");
             assert!(d.osc_dock_seek_y + 16.0 <= d.osc_dock_h);
-            assert_eq!(d.menu_panel_h(0, 3), 12.0);
+            assert_eq!(d.menu_panel_h(0, 3), 4.0);
         }
     }
 
@@ -2475,7 +2636,7 @@ mod tests {
             // resserrés, hauteur dérivée jamais recopiée.
             "in property <bool> compact: false;",
             "property <length> row-h: root.compact ? 24px : 28px;",
-            "height: min(root.panel-max-height, 12px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);",
+            "height: min(root.panel-max-height, 4px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);",
             "content-height: root.open ? (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px : 0px;",
             "compact: root.compact-interface;",
             // Barre flottante déplaçable (cahier §2) :

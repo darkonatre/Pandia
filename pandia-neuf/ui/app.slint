@@ -505,8 +505,14 @@ component MenuPanel inherits Rectangle {
     callback scrolled(float);
     callback activity();
 
-    height: min(root.panel-max-height, 12px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);
-    border-radius: 10px;
+    height: min(root.panel-max-height, 4px + (root.items.length - root.separator-count) * root.row-h + root.separator-count * 9px);
+    // Rayons menus remodelés (valeurs relevées seules,
+    // aucun code ni asset copié) : panneau 8, ligne 4,
+    // inset x4 y2 concentrique (8 - 4 = 4). Clip sûr :
+    // aucune ombre sur ce panneau, le bevel reste
+    // intérieur, la sidebar n'est pas touchée.
+    border-radius: 8px;
+    clip: true;
     background: Palette.menu-a95;
     border-width: 1px;
     border-color: Palette.glass-border;
@@ -518,7 +524,7 @@ component MenuPanel inherits Rectangle {
     // parent) : défilement remis en haut. Le survol ne
     // republie pas les mêmes lignes côté Rust, donc pas de
     // saut quand le pointeur traverse le panneau.
-    GlassBevel { bevel-radius: 10px; controls-dur: root.controls-dur; }
+    GlassBevel { bevel-radius: 8px; controls-dur: root.controls-dur; }
     changed open => { if (root.open) { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); } }
     changed items => { flick.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.instant); }
     // Sélection clavier toujours visible : défilement minimal
@@ -547,7 +553,7 @@ component MenuPanel inherits Rectangle {
         changed mouse-y => { root.activity(); }
     }
     VerticalLayout {
-        x: 6px; y: 6px; width: parent.width - 12px; height: parent.height - 12px; spacing: 0px;
+        x: 4px; y: 2px; width: parent.width - 8px; height: parent.height - 4px; spacing: 0px;
         flick := Flickable {
             accessible-role: list;
             accessible-item-count: root.items.length;
@@ -558,13 +564,13 @@ component MenuPanel inherits Rectangle {
             changed content-y => { root.scrolled(-self.content-y / 1px); }
             VerticalLayout { alignment: start;
                 for item[i] in root.items: Rectangle {
-                    height: item.separator ? 9px : root.row-h; border-radius: 6px;
+                    height: item.separator ? 9px : root.row-h; border-radius: 4px;
                     // Surbrillance de sélection instantanée,
                     // comme les listes natives macOS ; souris
                     // et clavier partagent la même sélection.
                     background: i == root.selected ? Palette.accent-fill : transparent;
                     if item.separator: Rectangle {
-                        x: 10px; width: parent.width - 20px;
+                        x: 8px; width: parent.width - 16px;
                         y: (parent.height - 1px) / 2; height: 1px;
                         background: Palette.veil-18;
                     }
@@ -11431,15 +11437,17 @@ export component HistoryWindow inherits Window {
                 x: max(8px, min(root.context-x,
                     root.width - 268px));
                 y: max(8px, min(root.context-y,
-                    root.height - 204px));
+                    root.height - 190px));
                 width: 260px;
-                height: 196px;
-                border-radius: 12px;
+                height: 182px;
+                border-radius: 8px;
+                clip: true;
                 background: Palette.menu-a95;
                 border-width: 1px;
                 border-color: Palette.veil-18;
                 VerticalLayout {
-                    padding: 8px;
+                    padding-left: 4px; padding-right: 4px;
+                    padding-top: 2px; padding-bottom: 2px;
                     spacing: 2px;
                     for action[idx] in [
                         ["open", root.lang-en ? "Open" : "Ouvrir"],
@@ -11457,7 +11465,7 @@ export component HistoryWindow inherits Window {
                             : "Déplacer dans la corbeille…"],
                     ]: Rectangle {
                         height: 34px;
-                        border-radius: 6px;
+                        border-radius: 4px;
                         opacity: action[0] == "trash"
                                 && !root.context-trash-enabled
                             ? 0.45 : 1;
@@ -11651,7 +11659,7 @@ export component HistoryWindow inherits Window {
 
 // Fenêtre Réglages séparée façon IINA (cahier §7) :
 // 600×480, navigation gauche environ un tiers avec
-// recherche pilule et catégories à glyphes, sélection
+// recherche champ rayon 4 et catégories à glyphes, sélection
 // en grande pilule monochrome, zone droite avec grand
 // titre et champs regroupés par section. La recherche
 // couvre toutes les pages côté Rust
@@ -11803,7 +11811,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle {
                         height: 34px;
-                        border-radius: 17px;
+                        border-radius: 4px;
                         background: Palette.veil-08;
                         border-width: 1px;
                         border-color: settings-search.has-focus
@@ -12082,13 +12090,13 @@ export component SettingsWindow inherits Window {
                                 height: parent.height
                                     + (item.group-first ? 0px : 4px);
                                 border-top-left-radius:
-                                    item.group-first ? 10px : 0px;
+                                    item.group-first ? 8px : 0px;
                                 border-top-right-radius:
-                                    item.group-first ? 10px : 0px;
+                                    item.group-first ? 8px : 0px;
                                 border-bottom-left-radius:
-                                    item.group-last ? 10px : 0px;
+                                    item.group-last ? 8px : 0px;
                                 border-bottom-right-radius:
-                                    item.group-last ? 10px : 0px;
+                                    item.group-last ? 8px : 0px;
                                 background: settings-row-touch.has-hover
                                     ? Palette.veil-12 : Palette.veil-08;
                                 animate background { duration: root.hover-dur; easing: ease-out; }
@@ -12224,7 +12232,7 @@ export component SettingsWindow inherits Window {
                                     return reject;
                                 }
                                 Rectangle {
-                                    border-radius: 7px;
+                                    border-radius: 4px;
                                     background: browse-touch.has-hover
                                         ? Palette.veil-18 : Palette.veil-08;
                                     border-width: 1px;
@@ -12259,7 +12267,7 @@ export component SettingsWindow inherits Window {
                         }
                         if root.rows.length == 0: Rectangle {
                             height: 96px;
-                            border-radius: 12px;
+                            border-radius: 8px;
                             background: Palette.veil-05;
                             border-width: 1px;
                             border-color: Palette.veil-08;
@@ -12307,7 +12315,7 @@ export component SettingsWindow inherits Window {
                     spacing: 4px;
                     Rectangle {
                         height: 38px;
-                        border-radius: 9px;
+                        border-radius: 4px;
                         background: default-apps-touch.has-hover ? Palette.accent-fill-hover : Palette.accent-fill;
                         animate background { duration: root.hover-dur; easing: ease-out; }
                         Text {
@@ -12370,7 +12378,7 @@ export component SettingsWindow inherits Window {
                 height: 196px;
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                border-radius: 13px;
+                border-radius: 8px;
                 background: Palette.surface-3;
                 border-width: 1px;
                 border-color: Palette.veil-18;
@@ -12388,7 +12396,7 @@ export component SettingsWindow inherits Window {
                     }
                     Rectangle {
                         height: 38px;
-                        border-radius: 8px;
+                        border-radius: 4px;
                         background: Palette.veil-08;
                         border-width: 1px;
                         border-color: Palette.accent;
@@ -12420,7 +12428,7 @@ export component SettingsWindow inherits Window {
                         spacing: 10px;
                         Rectangle {
                             width: 110px; height: 34px;
-                            border-radius: 8px;
+                            border-radius: 4px;
                             background: Palette.veil-08;
                             Text {
                                 accessible-role: none;
@@ -12446,7 +12454,7 @@ export component SettingsWindow inherits Window {
                         }
                         Rectangle {
                             width: 110px; height: 34px;
-                            border-radius: 8px;
+                            border-radius: 4px;
                             background: Palette.accent-fill;
                             Text {
                                 accessible-role: none;

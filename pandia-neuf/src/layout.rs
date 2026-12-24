@@ -11,6 +11,15 @@ pub const OSC_TARGET_W: f32 = 520.0;
 pub const OSC_H: f32 = 86.0;
 pub const OSC_MIN_W: f32 = 200.0;
 pub const OSC_RADIUS: f32 = 8.0;
+/// Icônes de la barre flottante remodelée : valeurs
+/// relevées seules, glyphes redessinés maison dans
+/// app.slint, aucun asset copié. Boutons 32, lecture 40,
+/// icônes 16, lecture/pause 26 ; dockée et musique
+/// gardent leurs glyphes historiques.
+pub const OSC_BTN: f32 = 32.0;
+pub const OSC_PLAY_BTN: f32 = 40.0;
+pub const OSC_ICON: f32 = 16.0;
+pub const OSC_PLAY_ICON: f32 = 26.0;
 pub const SIDEBAR_W: f32 = 360.0;
 pub const SIDEBAR_MIN: f32 = 300.0;
 pub const SIDEBAR_MAX: f32 = 500.0;
@@ -1816,6 +1825,36 @@ mod tests {
         assert_eq!((OSC_TARGET_W, OSC_H, OSC_RADIUS), (520.0, 86.0, 8.0));
     }
     #[test]
+    fn garde_ui_icones_osc_flottante_16_26() {
+        assert_eq!(
+            (OSC_BTN, OSC_PLAY_BTN, OSC_ICON, OSC_PLAY_ICON),
+            (32.0, 40.0, 16.0, 26.0)
+        );
+        let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
+        for requis in [
+            "property <bool> osc-floating-video: !root.music-mode && !root.osc-docked-video;",
+            // Précédent/suivant : boîte 16 large centrée.
+            "width: (root.osc-floating-video ? 16px : 22px) * root.k;",
+            // Lecture/pause : hauteur 26, décalage optique +1.
+            "height: (root.osc-floating-video ? 26px : 20px) * root.k;",
+            "+ (root.osc-floating-video ? 1px * root.k : 0px);",
+            // Haut-parleur et PiP ramenés à 16, contours
+            // harmonisés à 1,6 en flottante.
+            "width: (root.osc-floating-video ? 16px : 20px) * root.k;",
+            "width: (root.osc-floating-video ? 16px : 18px) * root.k;",
+            "stroke-width: root.osc-floating-video ? 1.6px : 1.7px;",
+            "stroke-width: root.osc-floating-video ? 1.6px : 1.8px;",
+            // Playlist centrée exactement sur sa hauteur.
+            "y: (parent.height - 14px * root.k) / 2;",
+        ] {
+            assert!(ui.contains(requis), "garde icônes OSC absente : {requis}");
+        }
+        // L'ancien centrage playlist décalé ne revient pas.
+        assert!(!ui.contains(
+            "x: (parent.width - 16px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;"),
+            "ancien centrage playlist revenu");
+    }
+    #[test]
     fn osc_deplacable_defaut_et_aimant_centre() {
         // Défaut IINA : centre 0,5 / bas 0,9, assaini.
         assert_eq!(osc_position_sanitized(f32::NAN, f32::INFINITY), (0.5, 0.9));
@@ -3233,10 +3272,10 @@ mod tests {
         // aucune zone ni libellé Narrator ne change.
         for requis in [
             "commands: \"M 3.8 1 H 8.2 Q 9 1 8.9 1.8",
-            "commands: \"M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5",
-            "commands: \"M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9",
-            "commands: \"M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2",
-            "border-radius: 2px * root.k; background: Palette.text;",
+            ": \"M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5",
+            ": \"M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9",
+            ": \"M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2",
+            "border-radius: (root.osc-floating-video ? 2.5px : 2px) * root.k; background: Palette.text;",
             "commands: \"M 3.5 1 H 12.5 Q 15 1 15 3.5",
             "fill: root.playlist-open ? Palette.accent-soft-20 : transparent;",
             "stroke: root.playlist-open ? Palette.accent : Palette.text;",

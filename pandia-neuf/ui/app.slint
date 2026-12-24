@@ -5593,6 +5593,11 @@ export component App inherits Window {
     // les seuils compacts ci-dessous. Mêmes seuils côté
     // Rust (seek_preview.rs) pour la bulle seek.
     property <length> osc-w: root.music-mode ? root.width : root.osc-docked-video ? root.video-zone-w : max(0px, min(520px * root.k, root.video-zone-w - 32px));
+    // Flottante vidéo remodelée : icônes 16, lecture/pause
+    // 26, boutons 32 et lecture 40 (valeurs relevées,
+    // glyphes redessinés maison). Dockée et musique
+    // gardent leurs glyphes historiques.
+    property <bool> osc-floating-video: !root.music-mode && !root.osc-docked-video;
     // Position flottante bornée, source unique pour la
     // barre, la bulle seek, le bloc titre audio et
     // l'overlay masquée : barre entière dans la zone vidéo
@@ -7363,10 +7368,16 @@ export component App inherits Window {
                 border-width: root.osc-focus == 0 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: (parent.width - 22px * root.k) / 2; y: (parent.height - 14px * root.k) / 2;
-                    width: 22px * root.k; height: 14px * root.k;
-                    viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
-                    commands: "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
+                    x: (parent.width - (root.osc-floating-video ? 16px : 22px) * root.k) / 2;
+                    y: (parent.height - (root.osc-floating-video ? 12px : 14px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 16px : 22px) * root.k;
+                    height: (root.osc-floating-video ? 12px : 14px) * root.k;
+                    viewbox-width: root.osc-floating-video ? 16 : 22;
+                    viewbox-height: root.osc-floating-video ? 12 : 14;
+                    fill: Palette.text;
+                    commands: root.osc-floating-video
+                        ? "M 1.2 2 Q 1.2 1 2.2 1 L 3 1 Q 4 1 4 2 V 10 Q 4 11 3 11 L 2.2 11 Q 1.2 11 1.2 10 Z M 14.8 2.2 Q 14.8 1 13.6 1.7 L 6.4 5.2 Q 5.4 6 6.4 6.8 L 13.6 10.3 Q 14.8 11 14.8 9.8 Z"
+                        : "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
                 }
                 back-touch := TouchArea {
                     property <bool> kb-focused: root.osc-focus == 0;
@@ -7418,24 +7429,38 @@ export component App inherits Window {
                 Path {
                     opacity: root.paused ? 1 : 0;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: (parent.width - 17px * root.k) / 2; y: (parent.height - 20px * root.k) / 2;
-                    width: 17px * root.k; height: 20px * root.k;
-                    viewbox-width: 15; viewbox-height: 18; fill: Palette.text;
-                    commands: "M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9 Q 14 9 12.6 10.1 L 2.5 16.1 Q 1 17 1 15.4 Z";
+                    // Décalage optique +1 en flottante : un
+                    // triangle centré géométriquement paraît
+                    // trop à gauche (audit conseil).
+                    x: (parent.width - (root.osc-floating-video ? 21px : 17px) * root.k) / 2
+                        + (root.osc-floating-video ? 1px * root.k : 0px);
+                    y: (parent.height - (root.osc-floating-video ? 26px : 20px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 21px : 17px) * root.k;
+                    height: (root.osc-floating-video ? 26px : 20px) * root.k;
+                    viewbox-width: root.osc-floating-video ? 21 : 15;
+                    viewbox-height: root.osc-floating-video ? 26 : 18;
+                    fill: Palette.text;
+                    commands: root.osc-floating-video
+                        ? "M 2 3.4 Q 2 1.4 3.8 2.5 L 17.8 11.4 Q 19.6 13 17.8 14.6 L 3.8 23.5 Q 2 24.6 2 22.6 Z"
+                        : "M 1 2.6 Q 1 1 2.5 1.9 L 12.6 7.9 Q 14 9 12.6 10.1 L 2.5 16.1 Q 1 17 1 15.4 Z";
                 }
                 Rectangle {
                     opacity: root.paused ? 0 : 1;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: parent.width / 2 - 11px * root.k; y: (parent.height - 20px * root.k) / 2;
-                    width: 6px * root.k; height: 20px * root.k;
-                    border-radius: 2px * root.k; background: Palette.text;
+                    x: parent.width / 2 - (root.osc-floating-video ? 10px : 11px) * root.k;
+                    y: (parent.height - (root.osc-floating-video ? 26px : 20px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 7px : 6px) * root.k;
+                    height: (root.osc-floating-video ? 26px : 20px) * root.k;
+                    border-radius: (root.osc-floating-video ? 2.5px : 2px) * root.k; background: Palette.text;
                 }
                 Rectangle {
                     opacity: root.paused ? 0 : 1;
                     animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-                    x: parent.width / 2 + 2px * root.k; y: (parent.height - 20px * root.k) / 2;
-                    width: 6px * root.k; height: 20px * root.k;
-                    border-radius: 2px * root.k; background: Palette.text;
+                    x: parent.width / 2 + (root.osc-floating-video ? 3px : 2px) * root.k;
+                    y: (parent.height - (root.osc-floating-video ? 26px : 20px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 7px : 6px) * root.k;
+                    height: (root.osc-floating-video ? 26px : 20px) * root.k;
+                    border-radius: (root.osc-floating-video ? 2.5px : 2px) * root.k; background: Palette.text;
                 }
                 play-touch := TouchArea {
                     property <bool> kb-focused: root.osc-focus == 1;
@@ -7487,10 +7512,16 @@ export component App inherits Window {
                 border-width: root.osc-focus == 2 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: (parent.width - 22px * root.k) / 2; y: (parent.height - 14px * root.k) / 2;
-                    width: 22px * root.k; height: 14px * root.k;
-                    viewbox-width: 22; viewbox-height: 14; fill: Palette.text;
-                    commands: "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
+                    x: (parent.width - (root.osc-floating-video ? 16px : 22px) * root.k) / 2;
+                    y: (parent.height - (root.osc-floating-video ? 12px : 14px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 16px : 22px) * root.k;
+                    height: (root.osc-floating-video ? 12px : 14px) * root.k;
+                    viewbox-width: root.osc-floating-video ? 16 : 22;
+                    viewbox-height: root.osc-floating-video ? 12 : 14;
+                    fill: Palette.text;
+                    commands: root.osc-floating-video
+                        ? "M 1.2 2.2 Q 1.2 1 2.4 1.7 L 9.6 5.2 Q 10.6 6 9.6 6.8 L 2.4 10.3 Q 1.2 11 1.2 9.8 Z M 12 2 Q 12 1 13 1 L 13.8 1 Q 14.8 1 14.8 2 V 10 Q 14.8 11 13.8 11 L 13 11 Q 12 11 12 10 Z"
+                        : "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
                 }
                 fwd-touch := TouchArea {
                     property <bool> kb-focused: root.osc-focus == 2;
@@ -7622,11 +7653,17 @@ export component App inherits Window {
                 viewbox-width: 20; viewbox-height: 16;
                 fill: Palette.text; stroke: Palette.text; stroke-width: 1.4px;
                 stroke-line-cap: round; stroke-line-join: round;
-                commands: root.muted || root.volume <= 0
-                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 13 5 L 18 11 M 18 5 L 13 11"
-                    : root.volume < 50
-                    ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11"
-                    : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
+                commands: root.osc-floating-video
+                    ? (root.muted || root.volume <= 0
+                        ? "M 0.8 6 L 4 6 L 8 2 L 8 14 L 4 10 L 0.8 10 Z M 10.5 5.5 L 14.5 10.5 M 14.5 5.5 L 10.5 10.5"
+                        : root.volume < 50
+                        ? "M 0.8 6 L 4 6 L 8 2 L 8 14 L 4 10 L 0.8 10 Z M 10 5 Q 12.5 8 10 11"
+                        : "M 0.8 6 L 4 6 L 8 2 L 8 14 L 4 10 L 0.8 10 Z M 10 5 Q 12.5 8 10 11 M 12 3.5 Q 15 8 12 12.5")
+                    : (root.muted || root.volume <= 0
+                        ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 13 5 L 18 11 M 18 5 L 13 11"
+                        : root.volume < 50
+                        ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11"
+                        : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5");
             }
             music-speaker-touch := TouchArea {
                     property <bool> kb-focused: root.osc-focus == 3;
@@ -8173,11 +8210,11 @@ export component App inherits Window {
             }
             Path {
                 visible: !root.music-mode;
-                x: 2px * root.k;
+                x: (root.osc-floating-video ? 4px : 2px) * root.k;
                 y: (parent.height - 16px * root.k) / 2;
-                width: 20px * root.k;
+                width: (root.osc-floating-video ? 16px : 20px) * root.k;
                 height: 16px * root.k;
-                viewbox-width: 20;
+                viewbox-width: root.osc-floating-video ? 16 : 20;
                 viewbox-height: 16;
                 fill: Palette.text;
                 commands: root.muted || root.volume <= 0
@@ -8186,7 +8223,7 @@ export component App inherits Window {
                     ? "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11"
                     : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
                 stroke: Palette.text;
-                stroke-width: 1.4px;
+                stroke-width: root.osc-floating-video ? 1.6px : 1.4px;
                 stroke-line-cap: round; stroke-line-join: round;
             }
             Rectangle {
@@ -8347,13 +8384,17 @@ export component App inherits Window {
                 border-width: root.osc-focus == 9 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
-                    x: (parent.width - 18px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
-                    width: 18px * root.k; height: 13px * root.k;
-                    border-width: 1.5px; border-color: root.mini-mode ? Palette.accent : Palette.text; border-radius: 3px * root.k;
+                    x: (parent.width - (root.osc-floating-video ? 16px : 18px) * root.k) / 2;
+                    y: (parent.height - (root.osc-floating-video ? 12px : 13px) * root.k) / 2;
+                    width: (root.osc-floating-video ? 16px : 18px) * root.k;
+                    height: (root.osc-floating-video ? 12px : 13px) * root.k;
+                    border-width: root.osc-floating-video ? 1.6px : 1.5px;
+                    border-color: root.mini-mode ? Palette.accent : Palette.text; border-radius: 3px * root.k;
                     Rectangle {
-                        x: parent.width - 8px * root.k;
-                        y: parent.height - 6px * root.k;
-                        width: 6px * root.k; height: 4px * root.k;
+                        x: parent.width - (root.osc-floating-video ? 7px : 8px) * root.k;
+                        y: parent.height - (root.osc-floating-video ? 5.5px : 6px) * root.k;
+                        width: (root.osc-floating-video ? 5px : 6px) * root.k;
+                        height: (root.osc-floating-video ? 3.5px : 4px) * root.k;
                         background: root.mini-mode ? Palette.accent : Palette.text; border-radius: 1.5px * root.k;
                     }
                 }
@@ -8408,7 +8449,7 @@ export component App inherits Window {
                 border-width: root.osc-focus == 10 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
-                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 13px * root.k) / 2;
+                    x: (parent.width - 16px * root.k) / 2; y: (parent.height - 14px * root.k) / 2;
                     width: 16px * root.k; height: 14px * root.k;
                     viewbox-width: 16; viewbox-height: 14;
                     fill: root.playlist-open ? Palette.accent-soft-20 : transparent;
@@ -8486,7 +8527,7 @@ export component App inherits Window {
                     fill: root.settings-panel == 2 ? Palette.accent : transparent;
                     fill-rule: evenodd;
                     stroke: root.settings-panel == 2 ? transparent : Palette.text;
-                    stroke-width: 1.7px;
+                    stroke-width: root.osc-floating-video ? 1.6px : 1.7px;
                     stroke-line-join: round;
                     commands: "M 6.04 3.26 Q 6.49 3.08 6.57 2.53 L 6.70 1.65 Q 6.78 1.11 7.33 1.11 L 8.67 1.11 Q 9.22 1.11 9.30 1.65 L 9.43 2.53 Q 9.51 3.08 9.96 3.26 L 9.96 3.26 Q 10.42 3.45 10.86 3.12 L 11.57 2.59 Q 12.02 2.27 12.40 2.65 L 13.35 3.60 Q 13.73 3.98 13.41 4.43 L 12.88 5.14 Q 12.55 5.58 12.74 6.04 L 12.74 6.04 Q 12.92 6.49 13.47 6.57 L 14.35 6.70 Q 14.89 6.78 14.89 7.33 L 14.89 8.67 Q 14.89 9.22 14.35 9.30 L 13.47 9.43 Q 12.92 9.51 12.74 9.96 L 12.74 9.96 Q 12.55 10.42 12.88 10.86 L 13.41 11.57 Q 13.73 12.02 13.35 12.40 L 12.40 13.35 Q 12.02 13.73 11.57 13.41 L 10.86 12.88 Q 10.42 12.55 9.96 12.74 L 9.96 12.74 Q 9.51 12.92 9.43 13.47 L 9.30 14.35 Q 9.22 14.89 8.67 14.89 L 7.33 14.89 Q 6.78 14.89 6.70 14.35 L 6.57 13.47 Q 6.49 12.92 6.04 12.74 L 6.04 12.74 Q 5.58 12.55 5.14 12.88 L 4.43 13.41 Q 3.98 13.73 3.60 13.35 L 2.65 12.40 Q 2.27 12.02 2.59 11.57 L 3.12 10.86 Q 3.45 10.42 3.26 9.96 L 3.26 9.96 Q 3.08 9.51 2.53 9.43 L 1.65 9.30 Q 1.11 9.22 1.11 8.67 L 1.11 7.33 Q 1.11 6.78 1.65 6.70 L 2.53 6.57 Q 3.08 6.49 3.26 6.04 L 3.26 6.04 Q 3.45 5.58 3.12 5.14 L 2.59 4.43 Q 2.27 3.98 2.65 3.60 L 3.60 2.65 Q 3.98 2.27 4.43 2.59 L 5.14 3.12 Q 5.58 3.45 6.04 3.26 Z M 5.75 8 a 2.25 2.25 0 1 0 4.5 0 a 2.25 2.25 0 1 0 -4.5 0 Z";
                 }
@@ -8544,7 +8585,8 @@ export component App inherits Window {
                     x: (parent.width - 16px * root.k) / 2; y: (parent.height - 16px * root.k) / 2;
                     width: 16px * root.k; height: 16px * root.k;
                     viewbox-width: 16; viewbox-height: 16;
-                    stroke: root.fullscreen ? Palette.accent : Palette.text; stroke-width: 1.8px;
+                    stroke: root.fullscreen ? Palette.accent : Palette.text;
+                    stroke-width: root.osc-floating-video ? 1.6px : 1.8px;
                     stroke-line-cap: round; stroke-line-join: round;
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }

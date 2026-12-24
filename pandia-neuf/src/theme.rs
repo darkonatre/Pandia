@@ -860,7 +860,7 @@ mod tests {
             "property <bool> osc-docked-video: root.osc-docked && !root.music-mode;",
             "width: root.music-mode ? 148px * root.k :",
             "overflow: root.animations-enabled ? clip : elide;",
-            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode;",
+            "property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode || root.osc-focus >= 0;",
             // Largeur réelle unique (dockée resserrée
             // sidebar ouverte) + seuils compacts rangée
             // unique, mêmes constantes côté Rust.

@@ -782,6 +782,48 @@ pub fn osc_width(window_w: f32) -> f32 {
     target.min((window_w - 32.0).max(OSC_MIN_W.min(window_w.max(0.0))))
 }
 
+/// Nombre de zones OSC atteignables au clavier : les
+/// treize zones d'infobulle, indices 0..12 dans l'ordre
+/// prev/play/next, musique (muet, playlist, pochette,
+/// retour), durée, volume, outils (PiP, playlist,
+/// réglages rapides, plein écran). L'interface publie le
+/// masque des zones présentes dans le mode courant
+/// (`osc-focus-mask` dans app.slint, source unique
+/// `osc-focus-available`) ; ce modèle pur ne fait que
+/// naviguer dedans.
+pub const OSC_FOCUS_ZONES: i32 = 13;
+
+/// Pas Tab (Maj+Tab si `shift`) dans les boutons OSC :
+/// depuis -1 (lecteur), entre sur la première zone
+/// atteignable, ou la dernière en Maj+Tab ; avance en
+/// sautant les zones absentes du masque ; sortir des
+/// deux bouts rend -1, le clavier revient au lecteur
+/// (Espace redevient lecture/pause), jamais de piège
+/// ni de bouclage. Masque vide ou indice aberrant :
+/// -1, aucun focus inventé.
+pub fn osc_focus_step(current: i32, shift: bool, mask: u32) -> i32 {
+    let mask = mask & ((1u32 << OSC_FOCUS_ZONES) - 1);
+    if mask == 0 {
+        return -1;
+    }
+    let mut i = if (0..OSC_FOCUS_ZONES).contains(&current) {
+        current
+    } else if shift {
+        OSC_FOCUS_ZONES
+    } else {
+        -1
+    };
+    loop {
+        i += if shift { -1 } else { 1 };
+        if !(0..OSC_FOCUS_ZONES).contains(&i) {
+            return -1;
+        }
+        if mask & (1u32 << i) != 0 {
+            return i;
+        }
+    }
+}
+
 pub fn sidebar_width(requested: f32) -> f32 {
     if requested.is_finite() { requested.clamp(SIDEBAR_MIN, SIDEBAR_MAX) } else { SIDEBAR_W }
 }
@@ -2950,6 +2992,46 @@ mod tests {
     }
 
     #[test]
+    fn osc_focus_clavier_navigation() {
+        // Vidéo flottante par défaut : transport, durée,
+        // volume, quatre outils (indices 0,1,2,7,8,9,10,
+        // 11,12), zones musique absentes sautées.
+        let video = 0b1_1111_1000_0111u32;
+        assert_eq!(osc_focus_step(-1, false, video), 0);
+        assert_eq!(osc_focus_step(0, false, video), 1);
+        assert_eq!(osc_focus_step(2, false, video), 7);
+        assert_eq!(osc_focus_step(12, false, video), -1);
+        assert_eq!(osc_focus_step(-1, true, video), 12);
+        assert_eq!(osc_focus_step(7, true, video), 2);
+        assert_eq!(osc_focus_step(0, true, video), -1);
+        // Musique, pilule volume fermée : transport,
+        // musique, durée (0..7 sauf volume), pas d'outils.
+        let music = 0b0_0000_1000_0111u32 | 0b1111 << 3;
+        assert_eq!(osc_focus_step(2, false, music), 3);
+        assert_eq!(osc_focus_step(6, false, music), 7);
+        assert_eq!(osc_focus_step(7, false, music), -1);
+        assert_eq!(osc_focus_step(-1, true, music), 7);
+        // Pilule volume ouverte : le curseur entre après
+        // la durée, avant la sortie.
+        let music_vol = music | 1 << 8;
+        assert_eq!(osc_focus_step(7, false, music_vol), 8);
+        assert_eq!(osc_focus_step(8, false, music_vol), -1);
+        // Outils personnalisés réduits, étiquettes et
+        // volume retirés en dockée étroite : seuls le
+        // transport et l'outil restant sont atteignables.
+        let narrow = 0b111 | 1 << 12;
+        assert_eq!(osc_focus_step(2, false, narrow), 12);
+        assert_eq!(osc_focus_step(12, true, narrow), 2);
+        // Aucune zone, indice aberrant, bits hors zones :
+        // retour lecteur, jamais de focus inventé.
+        assert_eq!(osc_focus_step(-1, false, 0), -1);
+        assert_eq!(osc_focus_step(3, true, 0), -1);
+        assert_eq!(osc_focus_step(99, false, video), 0);
+        assert_eq!(osc_focus_step(-5, true, video), 12);
+        assert_eq!(osc_focus_step(-1, false, 1 << 20), -1);
+    }
+
+    #[test]
     fn garde_ui_infobulles_osc() {
         let ui = include_str!("../ui/app.slint").replace("\r\n", "\n");
         // Infobulle unique : un seul Timer 600 ms partagé,
@@ -3002,6 +3084,81 @@ mod tests {
         }
         assert!(!ui.contains("osc-tip-pending"),
             "ancien texte figé infobulle OSC");
+        // Focus clavier seul : même pilule, même délai,
+        // source hover/focus unique, anneau monochrome,
+        // barre gardée éveillée, perte de focus quand la
+        // zone disparaît ou qu'un menu/panneau prend la
+        // priorité. Treize zones focalisables, table
+        // indice -> kind exhaustive comme le survol.
+        for requis in [
+            "property <int> osc-focus: -1;",
+            "property <string> osc-tip-source: \"\";",
+            "public pure function osc-focus-available(i: int) -> bool {",
+            "property <int> osc-focus-mask:",
+            "changed osc-focus-mask => {",
+            "public function osc-focus-clear() {",
+            "public function osc-tip-arm(kind: string, cx: length, top: length, bottom: length) {",
+            "public function osc-tip-focus(kind: string, cx: length, top: length, bottom: length) {",
+            "callback osc-focus-step(int, bool, int) -> int;",
+            "root.osc-focus = root.osc-focus-step(",
+            "running: root.osc-tip-shown || root.osc-focus >= 0;",
+            "|| root.music-mode || root.osc-focus >= 0;",
+            "border-color: Palette.text;",
+        ] {
+            assert!(ui.contains(requis),
+                "garde focus OSC absente : {requis}");
+        }
+        assert_eq!(ui.matches("root.osc-tip-focus(\"").count(), 26,
+            "zones focus infobulle OSC");
+        assert_eq!(ui.matches("property <bool> kb-focused: root.osc-focus ==")
+            .count(), 13, "zones focalisables OSC");
+        // Deux appels par zone : entrée du focus et
+        // suivi d'ancre au déplacement de la barre.
+        for (kind, attendu) in [
+            ("prev", 2), ("play", 2), ("next", 2),
+            ("mute", 2), ("playlist", 4), ("cover", 2),
+            ("back-main", 2), ("duration", 2),
+            ("volume", 2), ("pip", 2), ("quick", 2),
+            ("fullscreen", 2),
+        ] {
+            let appel = format!("root.osc-tip-focus(\"{kind}\",");
+            assert_eq!(ui.matches(&appel).count(), attendu,
+                "kind focus infobulle OSC {kind}");
+        }
+        // Chaque indice 0..12 porte son anneau et son
+        // activation Entrée/Espace par le même clic que
+        // la souris (volume : muet, flèches par 5).
+        for i in 0..13 {
+            let anneau = format!("border-width: root.osc-focus == {i} ? 2px");
+            assert!(ui.contains(&anneau),
+                "anneau focus OSC absent : {i}");
+        }
+        for requis in [
+            "back-touch.clicked()",
+            "play-touch.clicked()",
+            "fwd-touch.clicked()",
+            "music-speaker-touch.clicked()",
+            "music-list-touch.clicked()",
+            "music-cover-touch.clicked()",
+            "music-return-touch.clicked()",
+            "dur-touch.clicked()",
+            "root.tool-clicked(\"pip\")",
+            "root.tool-clicked(\"playlist\")",
+            "root.tool-clicked(\"quick\")",
+            "root.toggle-fullscreen()",
+            "root.key-action(\"mute\")",
+        ] {
+            assert!(ui.contains(requis),
+                "activation focus OSC absente : {requis}");
+        }
+        // Le handler Rust branche le modèle pur, rien
+        // d'autre : pas de navigation dupliquée.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        assert!(main.contains("app.on_osc_focus_step("),
+            "handler focus OSC absent");
+        assert!(main.contains(
+            "pandia_neuf::layout::osc_focus_step(current, shift, mask.max(0) as u32)"),
+            "modèle pur focus OSC non branché");
     }
 
     #[test]

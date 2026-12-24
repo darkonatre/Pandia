@@ -5443,7 +5443,89 @@ export component App inherits Window {
     property <length> osc-tip-anchor-bottom: 0px;
     property <bool> osc-tip-shown: false;
     property <bool> osc-tip-warm: false;
-    public function osc-tip-hover(kind: string, cx: length, top: length, bottom: length) {
+    // Focus clavier OSC (même motif que le bandeau mise à
+    // jour et l'OSD capture : indice virtuel + anneau
+    // monochrome, libellés Narrator inchangés, aucun
+    // FocusScope doublon dans l'arbre UIA). -1 = lecteur,
+    // Espace reste lecture/pause ; 0..12 = les treize
+    // zones d'infobulle, dans l'ordre prev/play/next,
+    // musique, durée, volume, outils. Tab entre et
+    // parcourt, Maj+Tab recule, sortir des deux bouts
+    // rend le clavier au lecteur : jamais de piège.
+    property <int> osc-focus: -1;
+    // Source de l'infobulle affichée : "hover" ou "focus",
+    // une seule pilule, la dernière interaction gagne.
+    // Sortie souris pendant un focus clavier : l'infobulle
+    // du bouton focalisé revient au lieu de disparaître.
+    property <string> osc-tip-source: "";
+    property <string> osc-focus-tip-kind: "";
+    property <length> osc-focus-tip-center-x: 0px;
+    property <length> osc-focus-tip-anchor-top: 0px;
+    property <length> osc-focus-tip-anchor-bottom: 0px;
+    // Zone atteignable au clavier maintenant : média là,
+    // aucun menu, panneau, modale, bandeau ou OSD capture
+    // prioritaire, et zone réellement présente dans le
+    // mode courant (musique, étiquettes, volume, outils
+    // personnalisés). Source unique du masque ci-dessous
+    // et de la perte de focus quand une zone disparaît.
+    public pure function osc-focus-available(i: int) -> bool {
+        return root.has-media && !root.menu-open
+            && !root.any-panel-open && !root.url-open
+            && !root.text-edit-open && !root.delete-open
+            && !root.crop-open && !root.delogo-open
+            && !root.update-banner-visible
+            && !root.screenshot-actions-shown
+            && (i == 0 || i == 1 || i == 2
+                ? root.music-controls-shown
+                : i == 3 || i == 4 || i == 6 ? root.music-mode
+                : i == 5 ? root.music-mode && root.music-cover
+                : i == 7 ? root.osc-labels-shown
+                : i == 8 ? root.osc-volume-shown
+                : i == 9 ? root.osc-tools-shown && root.osc-tool-pip
+                : i == 10 ? root.osc-tools-shown && root.osc-tool-playlist
+                : i == 11 ? root.osc-tools-shown && root.osc-tool-quick-settings
+                : i == 12 ? root.osc-tools-shown && root.osc-tool-fullscreen
+                : false);
+    }
+    // Masque des zones atteignables, lu par le modèle pur
+    // layout::osc_focus_step côté Rust (callback
+    // osc-focus-step) : navigation testée hors interface.
+    property <int> osc-focus-mask:
+        (root.osc-focus-available(0) ? 1 : 0)
+        + (root.osc-focus-available(1) ? 2 : 0)
+        + (root.osc-focus-available(2) ? 4 : 0)
+        + (root.osc-focus-available(3) ? 8 : 0)
+        + (root.osc-focus-available(4) ? 16 : 0)
+        + (root.osc-focus-available(5) ? 32 : 0)
+        + (root.osc-focus-available(6) ? 64 : 0)
+        + (root.osc-focus-available(7) ? 128 : 0)
+        + (root.osc-focus-available(8) ? 256 : 0)
+        + (root.osc-focus-available(9) ? 512 : 0)
+        + (root.osc-focus-available(10) ? 1024 : 0)
+        + (root.osc-focus-available(11) ? 2048 : 0)
+        + (root.osc-focus-available(12) ? 4096 : 0);
+    // Zone focalisée disparue ou devenue prioritaire
+    // (menu, panneau, modale, bandeau, changement de
+    // mode, outil masqué, fenêtre resserrée) : focus
+    // rendu au lecteur et infobulle clavier masquée,
+    // jamais un anneau sur une zone absente.
+    changed osc-focus-mask => {
+        if (root.osc-focus >= 0
+                && !root.osc-focus-available(root.osc-focus)) {
+            root.osc-focus-clear();
+        }
+    }
+    public function osc-focus-clear() {
+        root.osc-focus = -1;
+        root.osc-focus-tip-kind = "";
+        if (root.osc-tip-source == "focus") {
+            root.osc-tip-hide();
+        }
+    }
+    // Armement commun survol/focus : même pilule, même
+    // délai 600 ms, même fenêtre chaude 400 ms entre
+    // zones voisines, texte dynamique inchangé.
+    public function osc-tip-arm(kind: string, cx: length, top: length, bottom: length) {
         if (kind == "") { return; }
         root.pointer-activity();
         root.osc-tip-kind = kind;
@@ -5458,7 +5540,32 @@ export component App inherits Window {
             osc-tip-timer.running = true;
         }
     }
+    public function osc-tip-hover(kind: string, cx: length, top: length, bottom: length) {
+        root.osc-tip-source = "hover";
+        root.osc-tip-arm(kind, cx, top, bottom);
+    }
+    public function osc-tip-focus(kind: string, cx: length, top: length, bottom: length) {
+        root.osc-focus-tip-kind = kind;
+        root.osc-focus-tip-center-x = cx;
+        root.osc-focus-tip-anchor-top = top;
+        root.osc-focus-tip-anchor-bottom = bottom;
+        root.osc-tip-source = "focus";
+        root.osc-tip-arm(kind, cx, top, bottom);
+    }
     public function osc-tip-leave() {
+        // Souris sortie d'une zone pendant que le clavier
+        // tient un bouton : son infobulle reprend la
+        // pilule. Source focus : la souris ne la tue pas.
+        if (root.osc-tip-source == "focus") { return; }
+        if (root.osc-focus >= 0 && root.osc-focus-tip-kind != "") {
+            root.osc-tip-source = "focus";
+            root.osc-tip-arm(root.osc-focus-tip-kind,
+                root.osc-focus-tip-center-x,
+                root.osc-focus-tip-anchor-top,
+                root.osc-focus-tip-anchor-bottom);
+            return;
+        }
+        root.osc-tip-source = "";
         root.osc-tip-kind = "";
         if (root.osc-tip-shown) {
             root.osc-tip-shown = false;
@@ -5468,6 +5575,7 @@ export component App inherits Window {
         }
     }
     public function osc-tip-hide() {
+        root.osc-tip-source = "";
         root.osc-tip-kind = "";
         root.osc-tip-shown = false;
         root.osc-tip-warm = false;
@@ -5479,7 +5587,7 @@ export component App inherits Window {
     // la barre reste éveillée jusqu'au relâchement.
     // En musique la zone basse 96/88 est permanente (titre au
     // repos) : seuls les contrôles dedans suivent le survol.
-    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode;
+    property <bool> osc-shown: root.osc-visible || root.osc-docked || root.volume-dragging || root.osc-dragging || root.music-mode || root.osc-focus >= 0;
     // Largeur réelle de la barre (dockée resserrée sidebar
     // ouverte, cahier §5) : source unique pour la barre et
     // les seuils compacts ci-dessous. Mêmes seuils côté
@@ -5612,7 +5720,7 @@ export component App inherits Window {
     // tant que l'infobulle se lit, comme un menu ouvert.
     osc-tip-keep-timer := Timer {
         interval: 1000ms;
-        running: root.osc-tip-shown;
+        running: root.osc-tip-shown || root.osc-focus >= 0;
         triggered => { root.pointer-activity(); }
     }
     changed seek-bubble-wanted => {
@@ -6003,6 +6111,11 @@ export component App inherits Window {
     callback osc-drag-ended(float, float);
     callback osc-drag-cancelled();
     callback osc-reset();
+    // Navigation Tab/Maj+Tab des boutons OSC : indice
+    // courant + sens + masque des zones atteignables ->
+    // nouvel indice, -1 = retour au lecteur (modèle pur
+    // layout::osc_focus_step, testé côté Rust).
+    callback osc-focus-step(int, bool, int) -> int;
     // Curseur accessible du bord de sidebar : largeur
     // absolue bornée et persistée côté Rust, comme la fin
     // d'un glisser souris.
@@ -6311,6 +6424,86 @@ export component App inherits Window {
                         : root.screenshot-focus == 1 ? "edit"
                         : "delete");
                     return accept;
+                }
+            }
+            // Boutons OSC au clavier seul : Tab entre dans
+            // la barre et parcourt les zones atteignables,
+            // Maj+Tab recule, sortir rend Espace au
+            // lecteur ; Entrée/Espace active le bouton
+            // focalisé (volume : muet, flèches gauche/
+            // droite règlent par 5), Échap rend le focus
+            // sans pause ni sortie plein écran. Menu,
+            // panneau, modale, bandeau et OSD capture
+            // gardent leur priorité ci-dessus ; sans média,
+            // Tab garde son rôle accueil. Toute autre
+            // touche (flèches lecture, lettres) traverse
+            // vers les raccourcis ordinaires ci-dessous.
+            if (root.has-media && !root.menu-open
+                    && !root.any-panel-open
+                    && !event.modifiers.control
+                    && !event.modifiers.alt
+                    && !event.modifiers.meta) {
+                if (event.text == Key.Tab
+                        || event.text == Key.Backtab) {
+                    root.osc-focus = root.osc-focus-step(
+                        root.osc-focus, event.modifiers.shift,
+                        root.osc-focus-mask);
+                    if (root.osc-focus < 0) {
+                        root.osc-focus-clear();
+                    } else {
+                        root.pointer-activity();
+                    }
+                    return accept;
+                }
+                if (root.osc-focus >= 0) {
+                    if (event.text == Key.Escape) {
+                        root.osc-focus-clear();
+                        return accept;
+                    }
+                    if (root.osc-focus == 8
+                            && (event.text == Key.LeftArrow
+                                || event.text == Key.RightArrow)) {
+                        root.pointer-activity();
+                        root.set-volume(max(0, min(root.volume-max,
+                            root.volume + (event.text == Key.RightArrow
+                                ? 5 : -5))));
+                        return accept;
+                    }
+                    if ((event.text == Key.Return
+                            || event.text == " ")
+                            && !event.repeat) {
+                        // Même clic que la souris, mêmes
+                        // gardes enabled (outils : mêmes
+                        // callbacks que leur clic, leurs ids
+                        // conditionnels sont inaccessibles
+                        // ici) ; infobulle clavier
+                        // masquée à l'activation, anneau
+                        // gardé sur le bouton.
+                        if (root.osc-tip-source == "focus") {
+                            root.osc-tip-hide();
+                        }
+                        if (root.osc-focus == 0) { back-touch.clicked(); }
+                        else if (root.osc-focus == 1) { play-touch.clicked(); }
+                        else if (root.osc-focus == 2) { fwd-touch.clicked(); }
+                        else if (root.osc-focus == 3) { music-speaker-touch.clicked(); }
+                        else if (root.osc-focus == 4) { music-list-touch.clicked(); }
+                        else if (root.osc-focus == 5) { music-cover-touch.clicked(); }
+                        else if (root.osc-focus == 6) { music-return-touch.clicked(); }
+                        else if (root.osc-focus == 7) { dur-touch.clicked(); }
+                        else if (root.osc-focus == 8) { root.key-action("mute"); }
+                        else if (root.osc-focus == 9) { root.tool-clicked("pip"); }
+                        else if (root.osc-focus == 10) { root.tool-clicked("playlist"); }
+                        else if (root.osc-focus == 11) { root.tool-clicked("quick"); }
+                        else if (root.osc-focus == 12) { root.toggle-fullscreen(); }
+                        return accept;
+                    }
+                    if (event.text == Key.Return
+                            || event.text == " ") {
+                        // Répétition Entrée/Espace tenue :
+                        // avalée, pas de rebascule en rafale
+                        // ni pause surprise sous le bouton.
+                        return accept;
+                    }
                 }
             }
             // Toute la résolution vit dans shortcuts.rs
@@ -7166,7 +7359,8 @@ export component App inherits Window {
                 width: 24px * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
-                background: back-touch.pressed ? Palette.veil-18 : back-touch.has-hover ? Palette.veil-12 : transparent;
+                background: back-touch.pressed ? Palette.veil-18 : back-touch.has-hover || root.osc-focus == 0 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 0 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
@@ -7175,6 +7369,28 @@ export component App inherits Window {
                     commands: "M 3 2.5 Q 3 1 4.5 1 Q 6 1 6 2.5 V 11.5 Q 6 13 4.5 13 Q 3 13 3 11.5 Z M 20 2.8 Q 20 1 18.4 1.8 L 9.6 6.2 Q 8 7 9.6 7.8 L 18.4 12.2 Q 20 13 20 11.2 Z";
                 }
                 back-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 0;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("prev",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("prev",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("prev",
@@ -7196,7 +7412,8 @@ export component App inherits Window {
                 width: 24px * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
-                background: play-touch.pressed ? Palette.veil-18 : play-touch.has-hover ? Palette.veil-12 : transparent;
+                background: play-touch.pressed ? Palette.veil-18 : play-touch.has-hover || root.osc-focus == 1 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 1 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     opacity: root.paused ? 1 : 0;
@@ -7221,6 +7438,28 @@ export component App inherits Window {
                     border-radius: 2px * root.k; background: Palette.text;
                 }
                 play-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 1;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("play",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("play",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("play",
@@ -7244,7 +7483,8 @@ export component App inherits Window {
                 width: 24px * root.k;
                 height: parent.height;
                 border-radius: 12px * root.k;
-                background: fwd-touch.pressed ? Palette.veil-18 : fwd-touch.has-hover ? Palette.veil-12 : transparent;
+                background: fwd-touch.pressed ? Palette.veil-18 : fwd-touch.has-hover || root.osc-focus == 2 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 2 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 1px * root.k; y: (parent.height - 13px * root.k) / 2;
@@ -7253,6 +7493,28 @@ export component App inherits Window {
                     commands: "M 2 2.8 Q 2 1 3.6 1.8 L 12.4 6.2 Q 14 7 12.4 7.8 L 3.6 12.2 Q 2 13 2 11.2 Z M 16 2.5 Q 16 1 17.5 1 Q 19 1 19 2.5 V 11.5 Q 19 13 17.5 13 Q 16 13 16 11.5 Z";
                 }
                 fwd-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 2;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("next",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("next",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("next",
@@ -7346,7 +7608,8 @@ export component App inherits Window {
             x: 8px * root.k; y: (root.compact-interface ? 32px : 38px) * root.k;
             width: 24px * root.k; height: 28px * root.k;
             border-radius: 12px * root.k;
-            background: music-speaker-touch.pressed ? Palette.veil-18 : root.music-volume-open || music-speaker-touch.has-hover ? Palette.veil-12 : transparent;
+            background: music-speaker-touch.pressed ? Palette.veil-18 : root.music-volume-open || music-speaker-touch.has-hover || root.osc-focus == 3 ? Palette.veil-12 : transparent;
+            border-width: root.osc-focus == 3 ? 2px : 0px; border-color: Palette.text;
             animate background { duration: root.hover-dur; easing: ease-out; }
             opacity: root.music-controls-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -7366,6 +7629,28 @@ export component App inherits Window {
                     : "M 1 6 L 5 6 L 10 2 L 10 14 L 5 10 L 1 10 Z M 12.5 5 Q 15 8 12.5 11 M 14.5 3.5 Q 18 8 14.5 12.5";
             }
             music-speaker-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 3;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("mute",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("mute",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                 changed has-hover => {
                     if (self.has-hover && self.enabled) {
                         root.osc-tip-hover("mute",
@@ -7406,7 +7691,8 @@ export component App inherits Window {
             Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: music-list-touch.pressed ? Palette.veil-18 : root.playlist-open || music-list-touch.has-hover ? Palette.veil-12 : transparent;
+                background: music-list-touch.pressed ? Palette.veil-18 : root.playlist-open || music-list-touch.has-hover || root.osc-focus == 4 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 4 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
@@ -7419,6 +7705,28 @@ export component App inherits Window {
                     commands: "M 3.5 1 H 12.5 Q 15 1 15 3.5 V 10.5 Q 15 13 12.5 13 H 3.5 Q 1 13 1 10.5 V 3.5 Q 1 1 3.5 1 Z M 4.5 4.5 H 11.5 M 4.5 7 H 11.5 M 4.5 9.5 H 9.5";
                 }
                 music-list-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 4;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("playlist",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("playlist",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("playlist",
@@ -7445,7 +7753,8 @@ export component App inherits Window {
             Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: music-cover-touch.pressed ? Palette.veil-18 : root.music-cover-hidden || music-cover-touch.has-hover ? Palette.veil-12 : transparent;
+                background: music-cover-touch.pressed ? Palette.veil-18 : root.music-cover-hidden || music-cover-touch.has-hover || root.osc-focus == 5 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 5 ? 2px : 0px; border-color: Palette.text;
                 opacity: root.music-cover ? 1 : 0.35;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
@@ -7467,6 +7776,28 @@ export component App inherits Window {
                     }
                 }
                 music-cover-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 5;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("cover",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("cover",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("cover",
@@ -7498,7 +7829,8 @@ export component App inherits Window {
             Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: music-return-touch.pressed ? Palette.veil-18 : music-return-touch.has-hover ? Palette.veil-12 : transparent;
+                background: music-return-touch.pressed ? Palette.veil-18 : music-return-touch.has-hover || root.osc-focus == 6 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 6 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 3px * root.k; y: (parent.height - 16px * root.k) / 2;
@@ -7509,6 +7841,28 @@ export component App inherits Window {
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }
                 music-return-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 6;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("back-main",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("back-main",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("back-main",
@@ -7720,6 +8074,10 @@ export component App inherits Window {
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
             width: 46px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
+            border-radius: 6px * root.k;
+            background: root.osc-focus == 7 ? Palette.veil-12 : transparent;
+            border-width: root.osc-focus == 7 ? 2px : 0px;
+            border-color: Palette.text;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             Text {
@@ -7733,6 +8091,28 @@ export component App inherits Window {
                 vertical-alignment: center;
             }
             dur-touch := TouchArea {
+                property <bool> kb-focused: root.osc-focus == 7;
+                changed kb-focused => {
+                    if (self.kb-focused) {
+                        root.osc-tip-focus("duration",
+                            self.absolute-position.x + self.width / 2,
+                            self.absolute-position.y,
+                            self.absolute-position.y + self.height);
+                    }
+                }
+                // Barre déplacée, fenêtre redimensionnée ou
+                // plein écran pendant le focus : l'ancre suit
+                // le bouton, l'infobulle ne flotte pas à
+                // l'ancienne place. Source souris : intacte.
+                changed absolute-position => {
+                    if (self.kb-focused
+                            && root.osc-tip-source == "focus") {
+                        root.osc-tip-focus("duration",
+                            self.absolute-position.x + self.width / 2,
+                            self.absolute-position.y,
+                            self.absolute-position.y + self.height);
+                    }
+                }
                 changed has-hover => {
                     if (self.has-hover && self.enabled) {
                         root.osc-tip-hover("duration",
@@ -7769,12 +8149,12 @@ export component App inherits Window {
             y: root.music-mode ? -44px * root.k : root.osc-docked-video ? root.osc-dock-row-y : root.osc-row-y;
             width: root.music-mode ? 184px * root.k : 108px * root.k;
             height: root.music-mode ? 36px * root.k : root.osc-row-h;
-            border-radius: root.music-mode ? 18px * root.k : 0px;
+            border-radius: root.music-mode ? 18px * root.k : root.osc-focus == 8 ? 12px * root.k : 0px;
             background: root.music-mode
                 ? (root.glass-osc ? Palette.surface-a90 : Palette.surface)
-                : transparent;
-            border-width: root.music-mode ? 1px : 0px;
-            border-color: Palette.glass-border;
+                : root.osc-focus == 8 ? Palette.veil-12 : transparent;
+            border-width: root.osc-focus == 8 ? 2px : root.music-mode ? 1px : 0px;
+            border-color: root.osc-focus == 8 ? Palette.text : Palette.glass-border;
             drop-shadow-blur: root.music-mode ? 18px * root.k : 0px;
             drop-shadow-offset-y: root.music-mode ? 4px * root.k : 0px;
             drop-shadow-color: Palette.shadow;
@@ -7846,6 +8226,28 @@ export component App inherits Window {
                     background: Palette.text;
                 }
                 vol-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 8;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("volume",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("volume",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("volume",
@@ -7941,7 +8343,8 @@ export component App inherits Window {
             if root.osc-tool-pip: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: pip-touch.pressed ? Palette.veil-18 : pip-touch.has-hover || root.mini-mode ? Palette.veil-12 : transparent;
+                background: pip-touch.pressed ? Palette.veil-18 : pip-touch.has-hover || root.mini-mode || root.osc-focus == 9 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 9 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Rectangle {
                     x: 3px * root.k; y: (parent.height - 13px * root.k) / 2;
@@ -7955,6 +8358,28 @@ export component App inherits Window {
                     }
                 }
                 pip-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 9;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("pip",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("pip",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("pip",
@@ -7979,7 +8404,8 @@ export component App inherits Window {
             if root.osc-tool-playlist: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open ? Palette.veil-12 : transparent;
+                background: list-touch.pressed ? Palette.veil-18 : list-touch.has-hover || root.playlist-open || root.osc-focus == 10 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 10 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 4px * root.k; y: (parent.height - 13px * root.k) / 2;
@@ -7992,6 +8418,28 @@ export component App inherits Window {
                     commands: "M 3.5 1 H 12.5 Q 15 1 15 3.5 V 10.5 Q 15 13 12.5 13 H 3.5 Q 1 13 1 10.5 V 3.5 Q 1 1 3.5 1 Z M 4.5 4.5 H 11.5 M 4.5 7 H 11.5 M 4.5 9.5 H 9.5";
                 }
                 list-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 10;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("playlist",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("playlist",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("playlist",
@@ -8016,7 +8464,8 @@ export component App inherits Window {
             if root.osc-tool-quick-settings: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2 ? Palette.veil-12 : transparent;
+                background: gear-touch.pressed ? Palette.veil-18 : gear-touch.has-hover || root.settings-panel == 2 || root.osc-focus == 11 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 11 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 // Engrenage redessiné maison, comme le
                 // gearshape de la barre IINA : huit dents
@@ -8042,6 +8491,28 @@ export component App inherits Window {
                     commands: "M 6.04 3.26 Q 6.49 3.08 6.57 2.53 L 6.70 1.65 Q 6.78 1.11 7.33 1.11 L 8.67 1.11 Q 9.22 1.11 9.30 1.65 L 9.43 2.53 Q 9.51 3.08 9.96 3.26 L 9.96 3.26 Q 10.42 3.45 10.86 3.12 L 11.57 2.59 Q 12.02 2.27 12.40 2.65 L 13.35 3.60 Q 13.73 3.98 13.41 4.43 L 12.88 5.14 Q 12.55 5.58 12.74 6.04 L 12.74 6.04 Q 12.92 6.49 13.47 6.57 L 14.35 6.70 Q 14.89 6.78 14.89 7.33 L 14.89 8.67 Q 14.89 9.22 14.35 9.30 L 13.47 9.43 Q 12.92 9.51 12.74 9.96 L 12.74 9.96 Q 12.55 10.42 12.88 10.86 L 13.41 11.57 Q 13.73 12.02 13.35 12.40 L 12.40 13.35 Q 12.02 13.73 11.57 13.41 L 10.86 12.88 Q 10.42 12.55 9.96 12.74 L 9.96 12.74 Q 9.51 12.92 9.43 13.47 L 9.30 14.35 Q 9.22 14.89 8.67 14.89 L 7.33 14.89 Q 6.78 14.89 6.70 14.35 L 6.57 13.47 Q 6.49 12.92 6.04 12.74 L 6.04 12.74 Q 5.58 12.55 5.14 12.88 L 4.43 13.41 Q 3.98 13.73 3.60 13.35 L 2.65 12.40 Q 2.27 12.02 2.59 11.57 L 3.12 10.86 Q 3.45 10.42 3.26 9.96 L 3.26 9.96 Q 3.08 9.51 2.53 9.43 L 1.65 9.30 Q 1.11 9.22 1.11 8.67 L 1.11 7.33 Q 1.11 6.78 1.65 6.70 L 2.53 6.57 Q 3.08 6.49 3.26 6.04 L 3.26 6.04 Q 3.45 5.58 3.12 5.14 L 2.59 4.43 Q 2.27 3.98 2.65 3.60 L 3.60 2.65 Q 3.98 2.27 4.43 2.59 L 5.14 3.12 Q 5.58 3.45 6.04 3.26 Z M 5.75 8 a 2.25 2.25 0 1 0 4.5 0 a 2.25 2.25 0 1 0 -4.5 0 Z";
                 }
                 gear-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 11;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("quick",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("quick",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("quick",
@@ -8066,7 +8537,8 @@ export component App inherits Window {
             if root.osc-tool-fullscreen: Rectangle {
                 width: 24px * root.k; height: parent.height;
                 border-radius: 12px * root.k;
-                background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen ? Palette.veil-12 : transparent;
+                background: fs-touch.pressed ? Palette.veil-18 : fs-touch.has-hover || root.fullscreen || root.osc-focus == 12 ? Palette.veil-12 : transparent;
+                border-width: root.osc-focus == 12 ? 2px : 0px; border-color: Palette.text;
                 animate background { duration: root.hover-dur; easing: ease-out; }
                 Path {
                     x: 4px * root.k; y: (parent.height - 16px * root.k) / 2;
@@ -8077,6 +8549,28 @@ export component App inherits Window {
                     commands: "M 1 6 V 2.8 Q 1 1 2.8 1 H 6 M 10 1 H 13.2 Q 15 1 15 2.8 V 6 M 15 10 V 13.2 Q 15 15 13.2 15 H 10 M 6 15 H 2.8 Q 1 15 1 13.2 V 10";
                 }
                 fs-touch := TouchArea {
+                    property <bool> kb-focused: root.osc-focus == 12;
+                    changed kb-focused => {
+                        if (self.kb-focused) {
+                            root.osc-tip-focus("fullscreen",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
+                    // Barre déplacée, fenêtre redimensionnée ou
+                    // plein écran pendant le focus : l'ancre suit
+                    // le bouton, l'infobulle ne flotte pas à
+                    // l'ancienne place. Source souris : intacte.
+                    changed absolute-position => {
+                        if (self.kb-focused
+                                && root.osc-tip-source == "focus") {
+                            root.osc-tip-focus("fullscreen",
+                                self.absolute-position.x + self.width / 2,
+                                self.absolute-position.y,
+                                self.absolute-position.y + self.height);
+                        }
+                    }
                     changed has-hover => {
                         if (self.has-hover && self.enabled) {
                             root.osc-tip-hover("fullscreen",

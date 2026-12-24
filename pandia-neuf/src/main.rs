@@ -15607,6 +15607,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 pandia_neuf::layout::OSC_DEFAULT_BOTTOM_FRAC));
             refresh();
         });
+        // Navigation Tab/Maj+Tab des boutons OSC :
+        // modèle pur layout::osc_focus_step, l'interface
+        // publie le masque des zones atteignables et
+        // applique l'indice rendu (-1 = retour lecteur).
+        app.on_osc_focus_step(move |current, shift, mask| {
+            pandia_neuf::layout::osc_focus_step(current, shift, mask.max(0) as u32)
+        });
     }
     {
         // Glisser du bord bas de la playlist musique
@@ -24403,7 +24410,7 @@ mod tests {
         }
         let ui = include_str!("../ui/app.slint");
         let vol = ui.find("vol-touch := TouchArea").expect("volume");
-        let zone = &ui[vol..vol + 2400.min(ui.len() - vol)];
+        let zone = &ui[vol..vol + 3600.min(ui.len() - vol)];
         assert!(zone.matches("root.pointer-activity();").count() >= 3,
             "drag volume sans pointer-activity");
         let shortcuts = include_str!("shortcuts.rs");
@@ -25009,7 +25016,7 @@ mod tests {
             "property <bool> music-controls-shown: true;",
             "opacity: root.music-mode ? 1 : 0;",
             "title: \"Pandia\";",
-            "border-radius: root.music-mode ? 18px * root.k : 0px;",
+            "border-radius: root.music-mode ? 18px * root.k : root.osc-focus == 8 ? 12px * root.k : 0px;",
             "root.tool-clicked(\"music-return\")",
             // Liste dépliée sous le carré à hauteur tirée,
             // en-tête/onglets masqués, prise sidebar inerte.

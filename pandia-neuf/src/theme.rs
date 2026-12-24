@@ -682,6 +682,10 @@ mod tests {
                 }
             }
         }
+        // Temps mini-lecteur musique : information
+        // fonctionnelle, jamais sous Caption 12.
+        assert!(!UI.contains("font-size: root.music-mode ? 9px"));
+        assert!(UI.matches("font-size: 12px * root.k;").count() >= 2);
         for token in ["font-display: 28px", "font-title: 20px",
                       "font-subtitle: 14px", "font-panel-title: 18px",
                       "font-body: 14px", "font-row: 14px",
@@ -876,9 +880,9 @@ mod tests {
             ": root.osc-docked-video ? 12px * root.k",
             ": (parent.width - 108px * root.k) / 2;",
             "x: root.osc-docked-video ? 140px * root.k : 8px * root.k;",
-            "x: root.music-mode ? 44px * root.k : root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;",
-            "width: root.music-mode ? max(0px, parent.width - 88px * root.k) : root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;",
-            "x: root.music-mode ? parent.width - 40px * root.k : root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;",
+            "x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;",
+            "width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;",
+            "x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;",
             "x: root.music-mode ? 8px * root.k : root.osc-docked-video ? parent.width - 120px * root.k - root.osc-tools-cluster-w : 12px * root.k;",
             "x: parent.width - (12px + 24px * root.osc-tool-count) * root.k;",
             "opacity: root.osc-volume-shown ? 1 : 0;",

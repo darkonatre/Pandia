@@ -7377,14 +7377,14 @@ export component App inherits Window {
             visible: root.osc-labels-shown;
             x: root.osc-docked-video ? 140px * root.k : 8px * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
-            // Musique §8 : temps 9 mono, réserve 32 (la piste
-            // récupère la différence) ; ailleurs 46 (§2).
-            width: root.music-mode ? 32px * root.k : 46px * root.k;
+            // Caption Fluent 12 partout, musique comprise :
+            // réserve temps 46 (§2), piste raccourcie d'autant.
+            width: 46px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
             text: root.pos-label;
-            font-size: root.music-mode ? 9px * root.k : 12px * root.k;
+            font-size: 12px * root.k;
             font-family: "Segoe UI Variable";
             color: Palette.text-secondary;
             vertical-alignment: center;
@@ -7398,9 +7398,9 @@ export component App inherits Window {
             // sans volume ni outils, 152 sans étiquettes) ;
             // mêmes constantes côté Rust pour la bulle
             // seek. Jamais négative.
-            x: root.music-mode ? 44px * root.k : root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;
+            x: root.osc-docked-video ? (root.osc-labels-shown ? 194px : 140px) * root.k : 58px * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.music-mode ? max(0px, parent.width - 88px * root.k) : root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;
+            width: root.osc-docked-video ? max(0px, parent.width - (root.osc-volume-shown ? 376px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (268px + 24px * root.osc-tool-count) * root.k : root.osc-labels-shown ? 260px * root.k : 152px * root.k)) : parent.width - 116px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             Rectangle {
                 // Piste façon IINA : fine au repos, elle
@@ -7556,9 +7556,9 @@ export component App inherits Window {
         // aucun clic volé à la vidéo (leçon overlay).
         Rectangle {
             visible: root.osc-labels-shown;
-            x: root.music-mode ? parent.width - 40px * root.k : root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;
+            x: root.osc-docked-video ? parent.width - (root.osc-volume-shown ? 174px * root.k + root.osc-tools-cluster-w : root.osc-tools-shown ? (66px + 24px * root.osc-tool-count) * root.k : 58px * root.k) : parent.width - 54px * root.k;
             y: root.music-mode ? (root.compact-interface ? 66px : 72px) * root.k : root.osc-docked-video ? root.osc-dock-seek-y : root.osc-seek-y;
-            width: root.music-mode ? 32px * root.k : 46px * root.k;
+            width: 46px * root.k;
             height: root.osc-docked-video ? 16px * root.k : 13px * root.k;
             opacity: root.osc-labels-shown ? 1 : 0;
             animate opacity { duration: root.controls-dur; easing: ease-in-out; }
@@ -7567,7 +7567,7 @@ export component App inherits Window {
                 width: parent.width;
                 height: parent.height;
                 text: root.dur-label;
-                font-size: root.music-mode ? 9px * root.k : 12px * root.k;
+                font-size: 12px * root.k;
                 font-family: "Segoe UI Variable";
                 color: dur-touch.has-hover ? Palette.text : Palette.text-secondary;
                 vertical-alignment: center;

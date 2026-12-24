@@ -57,12 +57,12 @@ pub fn bubble_height_pt(thumb_h_pt: f32, chapter: bool) -> f32 {
 pub const OSC_WIDTH_PT: f32 = 460.0;
 pub const TRACK_OFFSET_PT: f32 = 58.0;
 pub const TRACK_INSET_PT: f32 = 116.0;
-/// Piste de la zone basse musique permanente : temps 32
-/// + marges/écarts, décalage 44 × k, retrait total 88 × k
-/// (mêmes formules que `ui/app.slint`), quel que soit le
-/// réglage OSC docké de la vidéo.
-pub const MUSIC_TRACK_OFFSET_PT: f32 = 44.0;
-pub const MUSIC_TRACK_INSET_PT: f32 = 88.0;
+/// Piste de la zone basse musique permanente : temps
+/// Caption 12, réserve 46 + marges/écarts, décalage
+/// 58 × k, retrait total 116 × k (mêmes formules que
+/// `ui/app.slint`), quel que soit le réglage OSC docké.
+pub const MUSIC_TRACK_OFFSET_PT: f32 = 58.0;
+pub const MUSIC_TRACK_INSET_PT: f32 = 116.0;
 
 /// Position et largeur de la bulle, centrée sur le curseur
 /// et bornée dans la zone OSC (`window_w` = largeur de
@@ -168,7 +168,7 @@ pub fn bubble_geometry_osc_width(
 }
 
 /// Bulle en mode musique : centrée sur la piste de la
-/// zone basse permanente (44 × k, largeur − 88 × k),
+/// zone basse permanente (58 × k, largeur − 116 × k),
 /// bornée dans le carré. Le réglage OSC docké bas/haut
 /// de la vidéo n'y change rien.
 pub fn bubble_geometry_music(
@@ -456,9 +456,11 @@ mod tests {
 
     #[test]
     fn bulle_musique_suit_piste_zone_basse() {
-        // Carré 384, k = 1,28 : piste 44k..384−44k,
+        // Carré 384, k = 1,28 : piste 58k..384−58k
+        // (temps Caption 12, réserve 46),
         // centre de bulle au centre du carré à 0,5, bornée
         // aux extrêmes, jamais la piste dockée 140k/194k.
+        assert_eq!((MUSIC_TRACK_OFFSET_PT, MUSIC_TRACK_INSET_PT), (58.0, 116.0));
         let (x, w) = bubble_geometry_music(384.0, 1.28, 0.5, BUBBLE_WIDTH_PT);
         assert!(((x + w / 2.0) - 192.0).abs() < 0.01);
         for fraction in [0.0, 1.0] {

@@ -8356,10 +8356,15 @@ export component SettingsWindow inherits Window {
     in-out property <bool> text-edit-open: false;
     in-out property <string> text-edit-label: "";
     in-out property <string> text-edit-value: "";
+    in-out property <bool> mpv-page: false;
+    in-out property <string> mpv-conf-text: "";
+    in-out property <string> input-conf-text: "";
     property <duration> controls-dur: root.animations-enabled ? 200ms : 0ms;
     property <duration> hover-dur: root.animations-enabled ? 110ms : 0ms;
 
     callback page-clicked(int);
+    callback mpv-config-save(string, string);
+    callback mpv-config-open-folder();
     callback row-clicked(int);
     callback browse-clicked(int);
     callback open-folder-clicked(int);
@@ -8567,6 +8572,137 @@ export component SettingsWindow inherits Window {
                                 max-width: 720px;
                                 alignment: start;
                                 spacing: 10px;
+
+                                if root.mpv-page: VerticalLayout {
+                                    width: min(parent.width, 620px);
+                                    spacing: 10px;
+                                    Text {
+                                        accessible-role: text;
+                                        accessible-label: self.text;
+                                        text: root.lang-en
+                                            ? "Edit mpv.conf and input.conf here. mpv.conf changes apply immediately when possible and fully at the next start."
+                                            : "Modifiez mpv.conf et input.conf ici. Les changements de mpv.conf s'appliquent immédiatement quand c'est possible et complètement au prochain démarrage.";
+                                        font-size: 14px;
+                                        color: Palette.text-soft;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        height: 32px;
+                                        spacing: 8px;
+                                        alignment: start;
+                                        Rectangle {
+                                            width: 140px; height: 32px;
+                                            border-radius: 4px;
+                                            background: Palette.accent-fill;
+                                            Text {
+                                                accessible-role: none;
+                                                text: root.lang-en ? "Save" : "Enregistrer";
+                                                font-size: 14px; font-weight: 600;
+                                                color: Palette.on-accent;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            TouchArea {
+                                                accessible-role: button;
+                                                accessible-label: root.lang-en ? "Save mpv configuration" : "Enregistrer la configuration mpv";
+                                                accessible-action-default => { self.clicked(); }
+                                                clicked => { root.mpv-config-save(root.mpv-conf-text, root.input-conf-text); }
+                                            }
+                                        }
+                                        Rectangle {
+                                            width: 220px; height: 32px;
+                                            border-radius: 4px;
+                                            background: open-config-touch.has-hover ? Palette.veil-18 : Palette.veil-08;
+                                            border-width: 1px;
+                                            border-color: Palette.veil-18;
+                                            Text {
+                                                accessible-role: none;
+                                                text: root.lang-en ? "Open configuration folder" : "Ouvrir le dossier de configuration";
+                                                font-size: 14px;
+                                                color: Palette.text;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            open-config-touch := TouchArea {
+                                                accessible-role: button;
+                                                accessible-label: root.lang-en ? "Open configuration folder" : "Ouvrir le dossier de configuration";
+                                                accessible-action-default => { self.clicked(); }
+                                                clicked => { root.mpv-config-open-folder(); }
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        accessible-role: none;
+                                        height: 20px;
+                                        text: "mpv.conf";
+                                        font-size: 12px; font-weight: 600;
+                                        color: Palette.text;
+                                        vertical-alignment: bottom;
+                                    }
+                                    Rectangle {
+                                        height: 200px;
+                                        border-radius: 4px;
+                                        background: Palette.veil-08;
+                                        border-width: 1px;
+                                        border-color: mpv-conf-input.has-focus ? Palette.accent : Palette.veil-18;
+                                        Flickable {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            content-width: max(parent.width, mpv-conf-input.preferred-width);
+                                            content-height: max(parent.height, mpv-conf-input.preferred-height);
+                                            mpv-conf-input := TextInput {
+                                                accessible-role: text-input;
+                                                accessible-label: "mpv.conf";
+                                                accessible-value: self.text;
+                                                width: max(parent.width - 20px, self.preferred-width);
+                                                height: max(parent.height - 16px, self.preferred-height);
+                                                x: 10px; y: 8px;
+                                                text <=> root.mpv-conf-text;
+                                                font-family: "Cascadia Mono";
+                                                font-size: 12px;
+                                                color: Palette.text;
+                                                single-line: false;
+                                                wrap: no-wrap;
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        accessible-role: none;
+                                        height: 20px;
+                                        text: "input.conf";
+                                        font-size: 12px; font-weight: 600;
+                                        color: Palette.text;
+                                        vertical-alignment: bottom;
+                                    }
+                                    Rectangle {
+                                        height: 160px;
+                                        border-radius: 4px;
+                                        background: Palette.veil-08;
+                                        border-width: 1px;
+                                        border-color: input-conf-input.has-focus ? Palette.accent : Palette.veil-18;
+                                        Flickable {
+                                            width: parent.width;
+                                            height: parent.height;
+                                            content-width: max(parent.width, input-conf-input.preferred-width);
+                                            content-height: max(parent.height, input-conf-input.preferred-height);
+                                            input-conf-input := TextInput {
+                                                accessible-role: text-input;
+                                                accessible-label: "input.conf";
+                                                accessible-value: self.text;
+                                                width: max(parent.width - 20px, self.preferred-width);
+                                                height: max(parent.height - 16px, self.preferred-height);
+                                                x: 10px; y: 8px;
+                                                text <=> root.input-conf-text;
+                                                font-family: "Cascadia Mono";
+                                                font-size: 12px;
+                                                color: Palette.text;
+                                                single-line: false;
+                                                wrap: no-wrap;
+                                            }
+                                        }
+                                    }
+                                }
                                 for item[i] in root.rows: Rectangle {
                                     height: item.header ? 20px
                                         : item.kind == 2 ? 44px

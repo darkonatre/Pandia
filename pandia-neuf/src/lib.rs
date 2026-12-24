@@ -39,6 +39,7 @@ pub mod layout;
 pub mod log_window;
 pub mod metrics;
 pub mod mpv;
+pub mod mpv_config;
 pub mod settings;
 pub mod settings_window;
 pub mod state;

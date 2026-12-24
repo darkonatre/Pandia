@@ -7028,6 +7028,18 @@ fn apply_preferences(app:&App, prefs:&Rc<RefCell<Preferences>>, player:&Rc<RefCe
         sc_specs.each_ref().map(|v| v.as_str())));
     if let Some(m)=player.borrow().as_ref() {
         for (k,v) in props { m.set_string(&k,&v); }
+        // mpv.conf façon Nami : appliqué immédiatement
+        // quand possible via le parseur sûr existant
+        // (scripts, chemins, réseau, vo/osc refusés),
+        // complètement au prochain démarrage par ce
+        // même chemin. Fichier absent = rien.
+        if let Ok(text) = pandia_neuf::mpv_config::read_or_empty(
+            &pandia_neuf::mpv_config::mpv_conf_path())
+        {
+            for (k, v) in pandia_neuf::panels::parse_mpv_options(&text) {
+                m.set_string(&k, &v);
+            }
+        }
         m.set_string("log-file",&log);
     }
 }
@@ -11363,6 +11375,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     window.set_selected_page(selected as i32);
                     window.set_page_title(title.into());
                     window.set_default_apps_visible(default_visible);
+                    let mpv_page = selected
+                        == pandia_neuf::settings_window::SETTINGS_PAGE_MPV;
+                    if mpv_page && !window.get_mpv_page() {
+                        let mpv_text = pandia_neuf::mpv_config::read_or_empty(
+                            &pandia_neuf::mpv_config::mpv_conf_path())
+                            .unwrap_or_default();
+                        // Migration sans perte : fichier
+                        // absent et ancien champ options
+                        // rempli = zone préremplie avec
+                        // l'ancien texte, effacé seulement
+                        // à l'enregistrement réussi.
+                        let mpv_text = if mpv_text.trim().is_empty() {
+                            pref_text(&prefs.borrow(), "advanced.mpv_options")
+                        } else {
+                            mpv_text
+                        };
+                        let input_text = pandia_neuf::mpv_config::read_or_empty(
+                            &pandia_neuf::mpv_config::input_conf_path())
+                            .unwrap_or_default();
+                        window.set_mpv_conf_text(mpv_text.into());
+                        window.set_input_conf_text(input_text.into());
+                    }
+                    window.set_mpv_page(mpv_page);
                     window.set_lang_en(en);
     copy_palette(&app.global::<Palette>(), &window.global::<Palette>());
                     window.set_animations_enabled(
@@ -13100,6 +13135,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.set_notice(
                     pandia_neuf::default_apps::notice(
                         outcome, app.get_lang_en()).into());
+                refresh();
+            });
+        }
+        {
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let prefs = prefs.clone();
+            let player = player.clone();
+            let osc_delay_ms = osc_delay_ms.clone();
+            let shortcuts = shortcuts.clone();
+            let refresh = refresh.clone();
+            settings_window.on_mpv_config_save(move |mpv_text, input_text| {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                match pandia_neuf::mpv_config::save_both(
+                    mpv_text.as_str(), input_text.as_str())
+                {
+                    Ok(()) => {
+                        // Migration terminée : l'ancien
+                        // champ ne double plus le fichier.
+                        if let Some(f) = prefs.borrow_mut()
+                            .field_mut("advanced.mpv_options")
+                        {
+                            f.set_text("");
+                        }
+                        save_prefs(&prefs);
+                        apply_preferences(&app, &prefs, &player,
+                            &osc_delay_ms, &shortcuts);
+                        app.set_notice(video_notice(
+                            "Configuration mpv enregistrée",
+                            "mpv configuration saved",
+                            app.get_lang_en()).into());
+                    }
+                    Err(e) => {
+                        app.set_notice(if app.get_lang_en() {
+                            format!("mpv configuration not saved: {e}")
+                        } else {
+                            format!("Configuration mpv non enregistrée : {e}")
+                        }.into());
+                    }
+                }
+                refresh();
+            });
+        }
+        {
+            let weak = weak.clone();
+            let open_flag = open_flag.clone();
+            let refresh = refresh.clone();
+            settings_window.on_mpv_config_open_folder(move || {
+                if !open_flag.get() { return; }
+                let Some(app) = weak.upgrade() else { return };
+                let dir = pandia_neuf::mpv_config::config_dir();
+                let outcome = std::fs::create_dir_all(&dir)
+                    .map_err(|e| e.to_string())
+                    .and_then(|()| open_in_explorer(
+                        &dir, false, app.get_lang_en()));
+                if let Err(e) = outcome {
+                    app.set_notice(if app.get_lang_en() {
+                        format!("Could not open the configuration folder: {e}")
+                    } else {
+                        format!("Ouverture du dossier de configuration impossible : {e}")
+                    }.into());
+                }
                 refresh();
             });
         }

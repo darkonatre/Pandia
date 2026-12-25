@@ -13101,7 +13101,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 // Bascule/cycle par identifiant stable,
                 // application immédiate gardée.
-                let mut notice: Option<String> = None;
+                let notice: Option<String> = None;
                 let mut animations_ui: Option<bool> = None;
                 let mut text_edit: Option<(String, String, String)> = None;
                 {

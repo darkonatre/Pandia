@@ -1011,7 +1011,7 @@ mod tests {
     fn contextuel_ligne_autonome_clavier() {
         let mut liste = menus();
         liste.push(
-            crate::context_menu::playlist_row_menu(0, 3, Some(0), false, 1, true, true, true, false, None, false, &crate::context_menu::RowSubtitles::default())
+            crate::context_menu::playlist_row_menu(0, 3, false, false)
                 .unwrap(),
         );
         let mut nav = MenuNav::open_row_context(liste, (900.0, 200.0))
@@ -1042,7 +1042,7 @@ mod tests {
             {
                 let mut m = menus();
                 m.push(
-                    crate::context_menu::history_row_menu(0, 1, true, false, false, "Historique").unwrap(),
+                    crate::context_menu::history_row_menu(0, 1, "Historique").unwrap(),
                 );
                 m
             },
@@ -1057,7 +1057,7 @@ mod tests {
             {
                 let mut m = menus();
                 m.push(
-                    crate::context_menu::playlist_row_menu(1, 2, None, false, 1, true, true, true, false, None, false, &crate::context_menu::RowSubtitles::default())
+                    crate::context_menu::playlist_row_menu(1, 2, false, false)
                         .unwrap(),
                 );
                 m

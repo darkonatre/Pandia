@@ -608,68 +608,6 @@ fn recent_path(history: &History, index: Option<usize>) -> Option<String> {
     }
 }
 
-/// Arme la confirmation corbeille partagée (fichier en
-/// cours du menu Fichier, ou entrée d'historique façon
-/// IINA cahier §4) : éligibilité fraîche, identité
-/// capturée à l'ouverture, message nommant le fichier,
-/// focus initial sur Annuler. Refus = notice dite, rien
-/// n'est supprimé, lecture intacte. `true` si la modale
-/// est ouverte.
-fn arm_delete_confirmation(
-    app: &App,
-    pending_delete: &Rc<RefCell<Option<(
-        pandia_neuf::trash::DeleteCandidate,
-        pandia_neuf::trash::FileIdentity,
-        bool,
-    )>>>,
-    delete_confirm: &Rc<std::cell::Cell<pandia_neuf::trash::DeleteConfirm>>,
-    path: &str,
-    from_history: bool,
-    has_media: bool,
-) -> bool {
-    let verdict = if from_history {
-        // Forme réseau refusée avant sonde disque.
-        pandia_neuf::trash::history_candidate(path)
-    } else {
-        pandia_neuf::trash::eligibility(
-            has_media,
-            Some(path),
-            pandia_neuf::trash::file_facts(std::path::Path::new(path)),
-        )
-    };
-    let candidate = match verdict {
-        Ok(candidate) => candidate,
-        Err(refusal) => {
-            app.set_notice(
-                refusal.message_lang(app.get_lang_en()).into());
-            return false;
-        }
-    };
-    let identity = match pandia_neuf::trash::capture_identity_lang(
-        std::path::Path::new(&candidate.path),
-        app.get_lang_en(),
-    ) {
-        Ok(identity) => identity,
-        Err(e) => {
-            app.set_notice(e.message().to_string().into());
-            return false;
-        }
-    };
-    let message = pandia_neuf::trash::confirmation_message_lang(
-        &candidate.file_name,
-        candidate.readonly,
-        app.get_lang_en(),
-    );
-    *pending_delete.borrow_mut() = Some((candidate, identity, from_history));
-    let mut confirm = delete_confirm.get();
-    confirm.reset();
-    delete_confirm.set(confirm);
-    app.set_delete_message(message.into());
-    app.set_delete_focus_trash(false);
-    app.set_delete_open(true);
-    true
-}
-
 /// Empreinte d'une sidebar : chemins de toutes les lignes
 /// dans l'ordre, en valeurs possédées. Capturée à
 /// l'ouverture du menu de ligne, revérifiée à l'action
@@ -6623,147 +6561,6 @@ fn add_subtitle_files(
     added
 }
 
-/// Retire le choix mémorisé d'un emplacement (retour au
-/// comportement par défaut, pas « aucune piste ») :
-/// même relecture disque que `save_track_choice`, pour
-/// ne pas écraser les choix d'une autre fenêtre.
-/// `true` si un choix existait.
-fn clear_track_choice(
-    store: &Rc<RefCell<TrackChoices>>,
-    path: &str,
-    kind: TrackKind,
-) -> bool {
-    if path.is_empty() {
-        return false;
-    }
-    let mut fresh = TrackChoices::load_from(&TrackChoices::file());
-    let existed = fresh.clear_slot(path, kind);
-    let snapshot = {
-        let mut s = store.borrow_mut();
-        *s = fresh;
-        s.clone()
-    };
-    if existed {
-        if let Err(e) = snapshot.save_to(&TrackChoices::file()) {
-            eprintln!("[pandia-neuf] retrait de choix non sauvegardé : {e}");
-        }
-    }
-    existed
-}
-
-/// État sous-titres d'une ligne playlist, capturé à
-/// l'ouverture du menu contextuel (scan du dossier une
-/// seule fois, porté par la cible ; le refresh du menu
-/// réutilise cette capture, jamais de re-scan). Flux,
-/// audio seul, non-vidéo, réseau (UNC ou lettre mappée)
-/// et absent sont grisés avec raison, sans aucun scan :
-/// seul un dossier local de vidéo lisible est scanné,
-/// borné (`launch::scan_associated_subtitles`).
-/// Blocage sous-titres d'une ligne, sans aucun scan
-/// (partagé capture à l'ouverture / revérification au
-/// dispatch de l'ajout manuel).
-fn subtitle_block_of(
-    path: &str,
-    missing: bool,
-) -> Option<pandia_neuf::context_menu::SubtitleBlock> {
-    use pandia_neuf::context_menu::SubtitleBlock;
-    let p = std::path::Path::new(path);
-    if pandia_neuf::launch::is_stream_url(path) {
-        Some(SubtitleBlock::Stream)
-    } else if pandia_neuf::launch::is_audio_path(p) {
-        Some(SubtitleBlock::AudioOnly)
-    } else if !pandia_neuf::launch::is_media_path(p) {
-        Some(SubtitleBlock::NotVideo)
-    } else if pandia_neuf::launch::is_network_path(path, drive_is_remote) {
-        Some(SubtitleBlock::Network)
-    } else if missing {
-        Some(SubtitleBlock::Missing)
-    } else {
-        None
-    }
-}
-
-fn capture_row_subtitles(
-    path: &str,
-    missing: bool,
-) -> pandia_neuf::context_menu::RowSubtitles {
-    use pandia_neuf::context_menu::{RowSubtitles, SubtitleBlock};
-    // Association mémorisée relue sur disque : une autre
-    // fenêtre a pu la poser entre-temps.
-    let memorized = TrackChoices::load_from(&TrackChoices::file())
-        .saved_external(path, TrackKind::Subtitle);
-    let p = std::path::Path::new(path);
-    let block = subtitle_block_of(path, missing);
-    if let Some(block) = block {
-        return RowSubtitles {
-            associated: Vec::new(),
-            memorized,
-            block: Some(block),
-            truncated: false,
-        };
-    }
-    let (associated, truncated) =
-        pandia_neuf::launch::scan_associated_subtitles(p);
-    RowSubtitles {
-        block: associated.is_empty().then_some(SubtitleBlock::NoneFound),
-        associated,
-        memorized,
-        truncated,
-    }
-}
-
-/// Associe un fichier de sous-titres à un film de la
-/// playlist (menu contextuel §6) : film en cours =
-/// ajout + sélection immédiats par le flux existant
-/// (dédoublonné, choix mémorisé) ; autre film =
-/// association en attente mémorisée pour CE film, sans
-/// interrompre la lecture, appliquée à sa lecture par
-/// `apply_track_choices` (externe ré-ajouté). Rend la
-/// notice à afficher, honnête dans les deux cas.
-fn associate_row_subtitle(
-    player: &Rc<RefCell<Option<Mpv>>>,
-    store: &Rc<RefCell<TrackChoices>>,
-    is_current: bool,
-    film_path: &str,
-    subtitle: &str,
-    lang_en: bool,
-) -> String {
-    let name = std::path::Path::new(subtitle)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| subtitle.to_string());
-    if is_current {
-        if let Some(m) = player.borrow().as_ref() {
-            if add_subtitle_files(
-                m, store, film_path, &[subtitle.to_string()]) > 0
-            {
-                return if lang_en {
-                    format!("Subtitles added: {name}")
-                } else {
-                    format!("Sous-titres ajoutés : {name}")
-                };
-            }
-            return if lang_en {
-                format!("Subtitle file refused: {name}")
-            } else {
-                format!("Fichier de sous-titres refusé : {name}")
-            };
-        }
-    }
-    save_track_choice(
-        store,
-        film_path,
-        TrackKind::Subtitle,
-        Some(SavedTrack::pending_external(subtitle)),
-    );
-    if lang_en {
-        format!("Subtitles linked to this film: {name} (used when it plays)")
-    } else {
-        format!(
-            "Sous-titre associé à ce film : {name} (utilisé à sa lecture)")
-    }
-}
-
 /// Une option mpv avancée explicite `alang=…`/`slang=…`
 /// gagne sur le panneau (elle est émise après dans mpv).
 fn advanced_language_override(options: &str, key: &str) -> Option<Vec<String>> {
@@ -11281,13 +11078,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                         5, false, false),
                                 };
                             // Aucune description visible
-                            // (Nami) ; Narrator garde la seule
-                            // raison hors périmètre, qui dit
-                            // pourquoi le champ ne s'applique pas.
-                            let description =
-                                pandia_neuf::settings_window::scope_reason_lang(
-                                    field, en)
-                                    .unwrap_or_default().to_string();
+                            // ni Narrator (Nami).
+                            let description = String::new();
                             let label =
                                 pandia_neuf::settings_window::field_label_lang(
                                     field, en);
@@ -12862,19 +12654,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let Some(field) = pr.field_mut(&field_id) else {
                         return;
                     };
-                    if field.scope.is_out_of_scope() {
-                        let en = app.get_lang_en();
-                        notice = Some(if en {
-                            format!(
-                                "{}: out of scope for the player",
-                                pandia_neuf::settings_window::field_label_lang(
-                                    field, true))
-                        } else {
-                            format!(
-                                "{} : hors périmètre du lecteur",
-                                field.label)
-                        });
-                    } else if let Some(b) = field.as_bool() {
+                    if let Some(b) = field.as_bool() {
                         field.set_bool(!b);
                         if field.id == "interface.animations" {
                             animations_ui = Some(!b);
@@ -13006,7 +12786,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let Some(field) = pr.field(&field_id) else {
                         return;
                     };
-                    if field.scope.is_out_of_scope() { return; }
                     (pandia_neuf::settings_window::field_label_lang(
                         field, app.get_lang_en()).to_string(),
                      field.as_text().unwrap_or("").to_string())
@@ -13064,7 +12843,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let current = {
                     let pr = prefs.borrow();
                     let Some(field) = pr.field(&field_id) else { return };
-                    if field.scope.is_out_of_scope() { return; }
                     field.as_text().unwrap_or("").to_string()
                 };
                 let pictures = pandia_neuf::screenshot::pictures_dir();
@@ -13116,7 +12894,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 {
                     let pr = prefs.borrow();
                     let Some(field) = pr.field(&field_id) else { return };
-                    if field.scope.is_out_of_scope() { return; }
                     let pictures =
                         pandia_neuf::screenshot::pictures_dir();
                     if pandia_neuf::screenshot::is_default_screenshot_dir(
@@ -15871,27 +15648,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     refresh_panel();
                 }
             }
-            // Sous-titres de la ligne capturés ici, une
-            // seule fois (scan local borné, jamais flux ni
-            // réseau) : le refresh du menu réutilise la
-            // capture, le dispatch la revérifie.
-            let subtitles = if kind
-                == pandia_neuf::context_menu::RowKind::Playlist
-            {
-                let missing = playlist.borrow().items()
-                    .get(index)
-                    .is_some_and(|item| item.missing);
-                capture_row_subtitles(&identity, missing)
-            } else {
-                pandia_neuf::context_menu::RowSubtitles::default()
-            };
             *row_target.borrow_mut() =
                 Some(pandia_neuf::context_menu::RowTarget {
                     kind,
                     index,
                     identity,
                     snapshot,
-                    subtitles,
                 });
             context_anchor.set(Some((x, y)));
             app.invoke_menu_family(
@@ -15904,7 +15666,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let weak = app.as_weak(); let state = state.clone(); let history = history.clone();
         let playlist = playlist.clone();
         let player = player.clone(); let menu_context = menu_context.clone();
-        let prefs = prefs.clone();
         let always_on_top = always_on_top.clone();
         let music_menu = music_mode.clone();
         let menu_nav = menu_nav.clone(); let menu_scroll = menu_scroll.clone();
@@ -16072,73 +15833,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ) {
                         return None;
                     }
-                    let (count, current, missing, trash_enabled, is_stream,
-                         play_next_selected, browser_enabled) = match target.kind {
+                    let (count, missing, is_stream) = match target.kind {
                         pandia_neuf::context_menu::RowKind::Playlist => {
                             let pl = playlist.borrow();
                             let item = pl.items().get(target.index);
-                            let path = item.map(|i| {
-                                i.path.to_string_lossy().into_owned()
-                            });
-                            (pl.len(), pl.current_index(),
+                            (pl.len(),
                              item.is_some_and(|i| i.missing),
-                             path.as_deref().is_some_and(|path| {
-                                 pandia_neuf::trash::history_trash_enabled(path)
-                             }),
-                             path.as_deref().is_some_and(
-                                 pandia_neuf::launch::is_stream_url),
-                             if pl.is_selected(target.index)
-                                 && pl.selected_count() > 1
-                             {
-                                 pl.play_next_selected_state()
-                             } else {
-                                 None
-                             },
-                             path.as_deref().is_some_and(
-                                 pandia_neuf::launch::is_browser_url))
+                             item.is_some_and(|i| {
+                                 pandia_neuf::launch::is_stream_url(
+                                     &i.path.to_string_lossy())
+                             }))
                         }
                         pandia_neuf::context_menu::RowKind::History => {
                             let history = history.borrow();
                             let entry = history.recents
                                 .get(target.index);
-                            let enabled = entry
-                                .is_some_and(|entry| {
-                                    pandia_neuf::trash::history_trash_enabled(&entry.path)
-                                });
-                            let path = entry
-                                .map(|entry| entry.path.as_str());
-                            (history.recents.len(), None, false, enabled,
-                             path.is_some_and(
-                                 pandia_neuf::launch::is_stream_url),
-                             None,
-                             path.is_some_and(
-                                 pandia_neuf::launch::is_browser_url))
+                            (history.recents.len(), false,
+                             entry.is_some_and(|entry| {
+                                 pandia_neuf::launch::is_stream_url(&entry.path)
+                             }))
                         }
                     };
                     pandia_neuf::context_menu::row_menu_lang(
                         target.kind,
                         target.index,
                         count,
-                        current,
                         missing,
-                        playlist.borrow().selected_count(),
-                        playlist.borrow().can_move_selection(true),
-                        playlist.borrow().can_move_selection(false),
-                        trash_enabled,
                         is_stream,
-                        play_next_selected,
-                        browser_enabled,
-                        &target.subtitles,
-                        target.kind
-                            == pandia_neuf::context_menu::RowKind::Playlist
-                            && playlist.borrow().items()
-                                .get(target.index)
-                                .is_some_and(|item| {
-                                    pandia_neuf::panels::playlist_is_favorite(
-                                        &prefs.borrow()
-                                            .playlist_favorites,
-                                        item)
-                                }),
                         app.get_lang_en(),
                     )
                 });
@@ -17043,13 +16764,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh_row = refresh_panel.clone();
         let history_row_map = history_row_map.clone();
         let playlist_row_map_dispatch = playlist_row_map.clone();
-        let pending_delete = pending_delete.clone();
-        let delete_confirm = delete_confirm.clone();
         let player_row = player.clone();
-        let track_store_row = track_store.clone();
-        let current_path_row = current_path.clone();
-        let state_row = state.clone();
-        let prefs_row = prefs.clone();
         Rc::new(move |id: &str| {
             use pandia_neuf::context_menu::{RowAction, RowKind};
             let Some(action) = RowAction::parse(id) else {
@@ -17125,12 +16840,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 index
             };
-            // Chemin de la ligne visée, les deux sidebars :
-            // nouvelle fenêtre, Explorateur, corbeille et
-            // copier l'adresse le partagent (menu playlist
-            // complet façon IINA, cahier §6, comme
-            // l'historique §4). Valeur possédée, aucun
-            // emprunt ne traverse les appels système.
+            // Chemin de la ligne visée pour l'Explorateur
+            // (playlist seulement, menu Nami). Valeur
+            // possédée, aucun emprunt ne traverse les
+            // appels système.
             let row_path: Option<String> = match target.kind {
                 RowKind::Playlist => playlist.borrow().items()
                     .get(target.index)
@@ -17147,24 +16860,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::History, RowAction::Play) => {
                     app.invoke_panel_item(1, history_row)
                 }
-                (_, RowAction::Play) => app.invoke_panel_item(1, playlist_row),
-                (RowKind::Playlist, RowAction::PlayNext) => {
-                    app.invoke_playlist_action("play-next".into(), playlist_row)
-                }
-                (RowKind::Playlist, RowAction::MoveUp) => {
-                    app.invoke_playlist_action("up".into(), playlist_row)
-                }
-                (RowKind::Playlist, RowAction::MoveDown) => {
-                    app.invoke_playlist_action("down".into(), playlist_row)
+                (RowKind::Playlist, RowAction::Play) => {
+                    app.invoke_panel_item(1, playlist_row)
                 }
                 (RowKind::Playlist, RowAction::Remove) => {
                     app.invoke_playlist_action("remove".into(), playlist_row)
-                }
-                // Favori au menu : même geste que
-                // l'étoile (empreinte, plafond dit,
-                // refresh), ligne affichée revérifiée.
-                (RowKind::Playlist, RowAction::Favorite) => {
-                    app.invoke_playlist_action("favorite".into(), playlist_row)
                 }
                 (RowKind::History, RowAction::AddToPlaylist) => {
                     // Ajouter à la playlist façon Nami :
@@ -17216,32 +16916,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 (RowKind::History, RowAction::Remove) => {
                     app.invoke_history_remove(history_row)
                 }
-                (_, RowAction::OpenNewWindow) => {
-                    let path = row_path.clone();
-                    // Entrée playlist absente grisée : refus
-                    // dit même si l'id arrive hors menu.
-                    let missing = target.kind == RowKind::Playlist
-                        && playlist.borrow().items()
-                            .get(target.index)
-                            .is_some_and(|item| item.missing);
-                    match path {
-                        Some(_) if missing => app.set_notice(video_notice(
-                            "Entrée introuvable : rien à ouvrir dans une nouvelle fenêtre",
-                            "Entry not found: nothing to open in a new window",
-                            app.get_lang_en()).into()),
-                        Some(path) => {
-                            if let Err(e) = spawn_new_window(&path, app.get_lang_en()) {
-                                app.set_notice(e.into());
-                            }
-                        }
-                        None => app.set_notice(
-                            video_notice(
-                                "La liste a changé : rouvre le menu de la ligne",
-                                "The list has changed: reopen the row menu",
-                                app.get_lang_en()).into()),
-                    }
-                }
-                (_, RowAction::ShowExplorer) => {
+                (RowKind::Playlist, RowAction::ShowExplorer) => {
                     match row_path.clone() {
                         Some(path) => {
                             show_path_in_explorer(&app, &path)
@@ -17253,311 +16928,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 app.get_lang_en()).into()),
                     }
                 }
-                (_, RowAction::Trash) => {
-                    let path = row_path.clone();
-                    match path {
-                        Some(path) => {
-                            arm_delete_confirmation(
-                                &app, &pending_delete,
-                                &delete_confirm, &path, true, false);
-                        }
-                        None => app.set_notice(
-                            video_notice(
-                                "La liste a changé : rouvre le menu de la ligne",
-                                "The list has changed: reopen the row menu",
-                                app.get_lang_en()).into()),
-                    }
-                }
-                (RowKind::Playlist, RowAction::SelectAll) => {
-                    playlist.borrow_mut().select_all();
-                    refresh_row()
-                }
-                (RowKind::Playlist, RowAction::RemoveSelected) => {
-                    app.invoke_playlist_action(
-                        "remove-selected".into(), 0)
-                }
-                (RowKind::Playlist, RowAction::MoveSelectedUp) => {
-                    app.invoke_playlist_action(
-                        "move-selected-up".into(), 0)
-                }
-                (RowKind::Playlist, RowAction::MoveSelectedDown) => {
-                    app.invoke_playlist_action(
-                        "move-selected-down".into(), 0)
-                }
-                (_, RowAction::OpenBrowser) => {
-                    // Navigateur système : http/https
-                    // validé avant tout appel (rtsp/rtmp et
-                    // schémas étrangers refusés dits, même
-                    // si l'id arrive hors menu).
-                    match row_path.clone() {
-                        Some(path)
-                            if pandia_neuf::launch::is_browser_url(&path) =>
-                        {
-                            match pandia_neuf::launch::open_in_browser(&path) {
-                                Ok(()) => app.set_notice(
-                                    if app.get_lang_en() {
-                                        "Opened in the browser".into()
-                                    } else {
-                                        "Ouvert dans le navigateur".into()
-                                    }),
-                                Err(e) => app.set_notice(e.into()),
-                            }
-                        }
-                        _ => app.set_notice(video_notice(
-                            "Ouvrir dans le navigateur : adresse http/https seulement",
-                            "Open in browser: http/https address only",
-                            app.get_lang_en()).into()),
-                    }
-                }
-                (_, RowAction::CopyAddress) => {
-                    match row_path.clone() {
-                        Some(path)
-                            if pandia_neuf::launch::is_stream_url(&path) =>
-                        {
-                            let lang_en = app.get_lang_en();
-                            let weak = app.as_weak();
-                            copy_to_clipboard_async(path, move |ok| {
-                                let _ = slint::invoke_from_event_loop(
-                                    move || {
-                                        if let Some(app) = weak.upgrade() {
-                                            app.set_notice(match (ok, lang_en) {
-                                                (true, false) => {
-                                                    "Adresse copiée".into()
-                                                }
-                                                (true, true) => {
-                                                    "Address copied".into()
-                                                }
-                                                (false, false) => {
-                                                    "Copie impossible : presse-papiers indisponible".into()
-                                                }
-                                                (false, true) => {
-                                                    "Copy failed: clipboard unavailable".into()
-                                                }
-                                            });
-                                        }
-                                    });
-                            });
-                        }
-                        _ => app.set_notice(video_notice(
-                            "Copier l’adresse : flux seulement",
-                            "Copy address: streams only",
-                            app.get_lang_en()).into()),
-                    }
-                }
-                (RowKind::Playlist, RowAction::AssociatedSubtitle(n)) => {
-                    // Associé capturé à l'ouverture, revérifié
-                    // ici : rang dans la capture, fichier
-                    // encore présent, association réelle au
-                    // film de la ligne (empreinte de liste
-                    // déjà revérifiée plus haut).
-                    let film = row_path.clone().unwrap_or_default();
-                    let subtitle = target.subtitles.associated
-                        .get(n).cloned();
-                    let valid = subtitle.as_deref().is_some_and(|sub| {
-                        std::path::Path::new(sub).is_file()
-                            && pandia_neuf::launch::is_associated_subtitle_name(
-                                std::path::Path::new(&film)
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy())
-                                    .as_deref()
-                                    .unwrap_or(""),
-                                std::path::Path::new(sub)
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy())
-                                    .as_deref()
-                                    .unwrap_or(""),
-                            )
-                    });
-                    match subtitle {
-                        Some(sub) if valid => {
-                            let is_current = state_row.borrow().has_media
-                                && current_path_row.borrow()
-                                    .replace('\\', "/")
-                                    .eq_ignore_ascii_case(
-                                        &film.replace('\\', "/"));
-                            app.set_notice(associate_row_subtitle(
-                                &player_row, &track_store_row,
-                                is_current, &film, &sub,
-                                app.get_lang_en()).into());
-                        }
-                        _ => app.set_notice(video_notice(
-                            "Sous-titre associé introuvable : rouvre le menu de la ligne",
-                            "Associated subtitle not found: reopen the row menu",
-                            app.get_lang_en()).into()),
-                    }
-                }
-                (RowKind::Playlist, RowAction::AddSubtitle) => {
-                    // Dialogue fichiers (mêmes extensions que
-                    // Sous-titres > Ajouter), dossier du film
-                    // si local ; revérifié : vidéo lisible,
-                    // jamais flux/absent/audio.
-                    let film = row_path.clone().unwrap_or_default();
-                    let missing = playlist.borrow().items()
-                        .get(target.index)
-                        .is_some_and(|item| item.missing);
-                    let can_add = subtitle_block_of(&film, missing)
-                        .is_none_or(|block| block.can_add());
-                    if !can_add {
-                        app.set_notice(video_notice(
-                            "Ajout de sous-titres impossible pour cette ligne (flux, fichier absent ou audio seul)",
-                            "Cannot add subtitles for this row (stream, missing file or audio only)",
-                            app.get_lang_en()).into());
-                    } else {
-                        let mut dialog = rfd::FileDialog::new()
-                            .add_filter(if app.get_lang_en() { "Subtitles" } else { "Sous-titres" },
-                                pandia_neuf::launch::SUBTITLE_EXTENSIONS);
-                        if !pandia_neuf::launch::is_network_path(
-                            &film, drive_is_remote)
-                        {
-                            if let Some(dir) =
-                                std::path::Path::new(&film).parent()
-                            {
-                                dialog = dialog.set_directory(dir);
-                            }
-                        }
-                        if let Some(chosen) = dialog.pick_file() {
-                            let sub = chosen.to_string_lossy()
-                                .into_owned();
-                            if !pandia_neuf::launch::is_subtitle_path(
-                                &chosen)
-                            {
-                                app.set_notice(video_notice(
-                                    "Fichier de sous-titres refusé : extension non prise en charge",
-                                    "Subtitle file rejected: unsupported extension",
-                                    app.get_lang_en()).into());
-                            } else {
-                                let is_current =
-                                    state_row.borrow().has_media
-                                        && current_path_row.borrow()
-                                            .replace('\\', "/")
-                                            .eq_ignore_ascii_case(
-                                                &film.replace('\\', "/"));
-                                app.set_notice(associate_row_subtitle(
-                                    &player_row, &track_store_row,
-                                    is_current, &film, &sub,
-                                    app.get_lang_en()).into());
-                            }
-                        }
-                    }
-                }
-                (RowKind::Playlist, RowAction::RemoveSubtitle) => {
-                    // Mauvais sous-titre : retire l'association
-                    // mémorisée (aucun fichier supprimé),
-                    // retour au comportement par défaut. Film
-                    // en cours avec cette piste externe
-                    // sélectionnée : re-décision immédiate
-                    // (langue préférée, sinon piste par
-                    // défaut du fichier, sinon aucune).
-                    let film = row_path.clone().unwrap_or_default();
-                    let memorized = TrackChoices::load_from(
-                        &TrackChoices::file())
-                        .saved_external(&film, TrackKind::Subtitle);
-                    match memorized {
-                        None => app.set_notice(video_notice(
-                            "Aucune association de sous-titres à retirer pour ce film",
-                            "No subtitle link to remove for this film",
-                            app.get_lang_en()).into()),
-                        Some(external) => {
-                            clear_track_choice(
-                                &track_store_row, &film,
-                                TrackKind::Subtitle);
-                            let is_current =
-                                state_row.borrow().has_media
-                                    && current_path_row.borrow()
-                                        .replace('\\', "/")
-                                        .eq_ignore_ascii_case(
-                                            &film.replace('\\', "/"));
-                            let mut reselected = false;
-                            if is_current {
-                                if let Some(m) =
-                                    player_row.borrow().as_ref()
-                                {
-                                    let available =
-                                        read_available_tracks(
-                                            m, TrackKind::Subtitle);
-                                    let selected = m.get_string("sid")
-                                        .and_then(|v| {
-                                            v.parse::<i64>().ok()
-                                        });
-                                    let concerned = available.iter()
-                                        .any(|t| Some(t.id) == selected
-                                            && t.external_filename
-                                                .as_deref()
-                                                .is_some_and(|e| {
-                                                    e.replace('\\', "/")
-                                                        .eq_ignore_ascii_case(
-                                                            &external
-                                                                .replace(
-                                                                    '\\',
-                                                                    "/"))
-                                                }));
-                                    if concerned {
-                                        let sub_pref = {
-                                            let pr = prefs_row.borrow();
-                                            let advanced = pref_text(
-                                                &pr,
-                                                "advanced.mpv_options");
-                                            advanced_language_override(
-                                                &advanced, "slang")
-                                                .unwrap_or_else(|| {
-                                                    preferred_languages(
-                                                        &pref_text(
-                                                            &pr,
-                                                            "subtitles.preferred_languages"))
-                                                })
-                                        };
-                                        let decision =
-                                            pandia_neuf::tracks::decide(
-                                                &None, &sub_pref,
-                                                &available)
-                                            .and_then(|choice| choice)
-                                            .or_else(|| available.iter()
-                                                .find(|t| t.is_default
-                                                    && t.external_filename
-                                                        .is_none())
-                                                .map(|t| t.id));
-                                        let value = decision
-                                            .map(|id| id.to_string())
-                                            .unwrap_or_else(
-                                                || "no".into());
-                                        reselected = m.command(
-                                            &["set", "sid", &value])
-                                            >= 0;
-                                    }
-                                }
-                            }
-                            app.set_notice(if app.get_lang_en() {
-                                if reselected {
-                                    "Subtitle link removed: back to the default subtitle".into()
-                                } else {
-                                    "Subtitle link removed for this film (no file deleted)".into()
-                                }
-                            } else if reselected {
-                                "Association retirée : retour au sous-titre par défaut".into()
-                            } else {
-                                "Association de sous-titres retirée pour ce film (aucun fichier supprimé)".into()
-                            });
-                        }
-                    }
-                }
-                // Parent de cascade : jamais dispatché
-                // (menu_nav ouvre le sous-menu) ; un id
-                // incohérent est refusé dit.
-                (_, RowAction::SubtitlesParent) => app.set_notice(video_notice(
-                    "Sous-titres associés indisponibles pour cette ligne : voir la raison dans le menu",
-                    "Associated subtitles unavailable for this row: see the reason in the menu",
-                    app.get_lang_en()).into()),
-                // Monter/Descendre, sélection et copier
-                // l'adresse n'existent pas dans
-                // l'historique : son menu ne les propose
-                // pas, un id incohérent est refusé dit.
+                // Combinaisons hors menu Nami (id incohérent) :
+                // refus dit, aucune action.
                 (RowKind::Playlist, RowAction::AddToPlaylist) => {
                     app.set_notice(video_notice(
                         "Action indisponible dans la playlist",
                         "Action unavailable in the playlist",
                         app.get_lang_en()).into())
                 }
-                (RowKind::History, _) => {
+                (RowKind::History, RowAction::ShowExplorer) => {
                     app.set_notice(video_notice(
                         "Action indisponible dans l’historique",
                         "Action unavailable in history",
@@ -20400,6 +19779,29 @@ mod tests {
     }
 
     #[test]
+    fn editeur_raccourcis_sans_chevauchement_bas() {
+        // Capture du 25 déc. 01 h 22 : le placeholder
+        // commande et le libellé Ajouter se chevauchaient.
+        // Placeholder borné à son champ avec ellipse,
+        // bouton assez large pour le français, libellés
+        // bornés à leur rectangle.
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        let debut = ui.find("Éditeur de raccourcis modal")
+            .expect("éditeur raccourcis");
+        let zone = &ui[debut..debut + 16000.min(ui.len() - debut)];
+        for requis in [
+            "width: parent.width - 20px;\n                                text: \"e.g. seek 10; show-text Forward\";",
+            "width: 180px; height: 32px;",
+            "width: parent.width; text: root.lang-en ? \"Add / update\"",
+            "width: parent.width; text: root.lang-en ? \"Delete\"",
+        ] {
+            assert!(zone.contains(requis),
+                    "chevauchement éditeur revenu : {requis}");
+        }
+    }
+
+    #[test]
     fn a_propos_points_forts_purges_regle1_nami() {
         // Règle n°1 stricte : la fenêtre À propos / Points
         // forts, absente de Nami et sans appelant depuis le
@@ -20806,66 +20208,41 @@ mod tests {
     }
 
     #[test]
-    fn menu_playlist_complet_iina_cable() {
-        // Garde source du menu contextuel playlist complet
-        // (cahier §6) : jouer ensuite par le gestionnaire
-        // playlist synchronisé, nouvelle fenêtre /
-        // Explorateur / corbeille partagés avec
-        // l'historique, copier l'adresse pour les flux,
-        // nature de la ligne calculée à la composition
-        // du menu (ouverture ; le refresh audio du menu
-        // plat est purgé avec le contexte mort).
+    fn anciennes_actions_ligne_purgees_main() {
+        // Règle n°1 : dispatch de ligne réduit aux
+        // entrées Nami ; anciennes branches et capture
+        // des sous-titres associés purgées, moteurs
+        // gardés seulement pour leurs autres surfaces
+        // (étoile favori, clavier sélection, capture
+        // d'écran corbeille).
         let main = include_str!("main.rs").replace("\r\n", "\n");
-        for requis in [
-            "RowAction::PlayNext",
-            "app.invoke_playlist_action(\"play-next\".into(), playlist_row)",
-            "PlaylistAction::PlayNext(i)",
-            "after_model.play_next(i)",
-            "RowAction::CopyAddress",
-            "RowAction::OpenBrowser",
-            "after_model.play_next_selected()",
-            "pandia_neuf::launch::is_browser_url",
-            "pandia_neuf::launch::open_in_browser(&path)",
-            "copy_to_clipboard_async(path, move |ok|",
-            "(_, RowAction::OpenNewWindow)",
-            "(_, RowAction::ShowExplorer)",
-            "(_, RowAction::Trash)",
-            "pandia_neuf::launch::is_stream_url",
-            "pandia_neuf::trash::history_trash_enabled(path)",
-            // Sous-titres associés/ajouter/mauvais (§6) :
-            // capture unique à l'ouverture, dispatch
-            // courant par le flux existant, non-courant en
-            // association en attente, retrait sans
-            // suppression de fichier.
-            concat!("capture_row_", "subtitles(&identity, missing)"),
-            "RowAction::AssociatedSubtitle(n)",
-            "RowAction::AddSubtitle",
-            "RowAction::RemoveSubtitle",
-            "associate_row_subtitle(",
-            "SavedTrack::pending_external(subtitle)",
-            "clear_track_choice(",
-            "pandia_neuf::launch::SUBTITLE_EXTENSIONS",
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        for absent in [
+            concat!("RowAction::", "PlayNext"),
+            concat!("RowAction::", "CopyAddress"),
+            concat!("RowAction::", "OpenBrowser"),
+            concat!("RowAction::", "OpenNewWindow"),
+            concat!("RowAction::", "Trash"),
+            concat!("RowAction::", "AssociatedSubtitle"),
+            concat!("RowAction::", "AddSubtitle"),
+            concat!("RowAction::", "RemoveSubtitle"),
+            concat!("RowAction::", "Favorite"),
+            concat!("capture_row_", "subtitles"),
+            concat!("associate_row_", "subtitle"),
+            concat!("arm_delete_", "confirmation"),
         ] {
-            assert!(main.contains(requis),
-                    "branchement menu playlist absent : {requis}");
+            assert!(!prod.contains(absent),
+                    "ancienne action ligne revenue : {absent}");
         }
-        // Plus aucun refus « depuis l'historique seulement »
-        // pour la playlist : les actions sont réelles.
-        assert!(!main.contains(concat!("depuis l’historique ", "seulement")),
-                "ancien refus playlist encore présent");
-        // Une composition du menu de ligne calcule la
-        // nature flux/local (ouverture).
-        // 1 composition × (déstructuration + passage).
-        assert_eq!(main.matches(concat!("is_str", "eam,\n")).count(), 2,
-            "nature de ligne à la composition");
-        assert_eq!(main.matches(concat!("browser_ena", "bled,\n")).count(), 1,
-            "navigateur passé à la composition");
-        // État sous-titres capturé passé à la
-        // composition, scan une seule fois à l'ouverture.
-        assert_eq!(main.matches(concat!("&target.", "subtitles,")).count(), 1,
-            "sous-titres capturés à la composition");
-        assert_eq!(main.matches(concat!("capture_row_", "subtitles(&identity")).count(), 1,
-            "scan des associés à l'ouverture seulement");
+        for requis in [
+            "(RowKind::Playlist, RowAction::ShowExplorer)",
+            "(RowKind::History, RowAction::AddToPlaylist)",
+            "show_path_in_explorer(&app, &path)",
+        ] {
+            assert!(prod.contains(requis),
+                    "action ligne Nami absente : {requis}");
+        }
     }
 
     #[test]

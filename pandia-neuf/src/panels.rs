@@ -2479,37 +2479,6 @@ fn fmt_number(value: f64) -> String {
 // 4. Réglages : 7 catégories façon Nami
 // ---------------------------------------------------------------------------
 
-/// Périmètre produit d'un champ ou d'une page.
-///
-/// Le lecteur Pandia lit des fichiers locaux : la vidéo en ligne est
-/// affichée comme chez Nami, mais marquée honnêtement hors périmètre
-/// plutôt que promise.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scope {
-    InScope,
-    OutOfScope(&'static str),
-}
-
-impl Scope {
-    pub fn is_out_of_scope(self) -> bool {
-        matches!(self, Scope::OutOfScope(_))
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Scope::InScope => "Dans le périmètre du lecteur",
-            Scope::OutOfScope(_) => "Hors périmètre du lecteur",
-        }
-    }
-
-    pub fn reason(self) -> Option<&'static str> {
-        match self {
-            Scope::InScope => None,
-            Scope::OutOfScope(reason) => Some(reason),
-        }
-    }
-}
-
 /// Type d'un champ de réglage.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SettingKind {
@@ -2553,7 +2522,6 @@ pub struct SettingField {
     pub kind: SettingKind,
     pub value: SettingValue,
     pub default: SettingValue,
-    pub scope: Scope,
 }
 
 impl SettingField {
@@ -2562,7 +2530,6 @@ impl SettingField {
         label: &'static str,
         kind: SettingKind,
         default: SettingValue,
-        scope: Scope,
     ) -> Self {
         debug_assert!(default.matches(&kind), "défaut incompatible pour {id}");
         if let (SettingKind::Choice(options), SettingValue::Choice(index)) = (&kind, &default) {
@@ -2571,7 +2538,7 @@ impl SettingField {
         if let SettingKind::Number { min, max, .. } = kind {
             debug_assert!(min <= max, "bornes inversées pour {id}");
         }
-        Self { id, label, kind, value: default.clone(), default, scope }
+        Self { id, label, kind, value: default.clone(), default }
     }
 
     pub fn is_modified(&self) -> bool {
@@ -2666,7 +2633,6 @@ pub struct SettingsSection {
 pub struct SettingsPage {
     pub id: &'static str,
     pub title: &'static str,
-    pub scope: Scope,
     pub sections: Vec<SettingsSection>,
 }
 
@@ -2691,8 +2657,8 @@ impl SettingsPage {
 /// Les valeurs par défaut gardent les choix Pandia déjà tranchés
 /// (ex. volume max 130) et les identifiants de champs historiques,
 /// donc les valeurs stockées survivent au regroupement. La catégorie
-/// Vidéo en ligne et ses champs sont hors périmètre : le lecteur lit
-/// des fichiers locaux.
+/// Vidéo en ligne porte le choix Qualité yt-dlp façon Nami, branché
+/// à `ytdl-format` ; les anciens champs réseau morts sont purgés.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preferences {
     pub pages: Vec<SettingsPage>,
@@ -2723,11 +2689,8 @@ pub struct Preferences {
     pub playlist_favorites: Vec<String>,
 }
 
-const OUT_NETWORK: Scope =
-    Scope::OutOfScope("lecture réseau non incluse : Pandia lit des fichiers locaux");
-
 fn bool_field(id: &'static str, label: &'static str, default: bool) -> SettingField {
-    SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default), Scope::InScope)
+    SettingField::new(id, label, SettingKind::Bool, SettingValue::Bool(default))
 }
 
 
@@ -2742,7 +2705,6 @@ fn choice_field(
         label,
         SettingKind::Choice(options),
         SettingValue::Choice(default_index),
-        Scope::InScope,
     )
 }
 
@@ -2761,7 +2723,6 @@ fn number_field(
         label,
         SettingKind::Number { min, max, step, unit },
         SettingValue::Number(default),
-        Scope::InScope,
     )
 }
 
@@ -2771,15 +2732,9 @@ fn text_field(id: &'static str, label: &'static str, default: &str) -> SettingFi
         label,
         SettingKind::Text,
         SettingValue::Text(default.to_string()),
-        Scope::InScope,
     )
 }
 
-
-fn out_of_scope(mut field: SettingField, scope: Scope) -> SettingField {
-    field.scope = scope;
-    field
-}
 
 fn section(title: &'static str, fields: Vec<SettingField>) -> SettingsSection {
     SettingsSection { title, fields }
@@ -2790,7 +2745,7 @@ fn page(
     title: &'static str,
     sections: Vec<SettingsSection>,
 ) -> SettingsPage {
-    SettingsPage { id, title, scope: Scope::InScope, sections }
+    SettingsPage { id, title, sections }
 }
 
 impl Default for Preferences {
@@ -3129,24 +3084,17 @@ impl Preferences {
                 section("Captures", vec![
                     text_field("general.screenshot_folder", "Dossier des captures d'écran", ""),
                     choice_field("video.screenshot_format", "Format des captures", &["png", "jpg", "webp", "jxl"], 0),
-                    number_field("video.screenshot_quality", "Qualité JPEG", 90.0, 1.0, 100.0, 1.0, "%"),
                 ]),
             ]),
-            SettingsPage {
-                id: "network",
-                title: "Vidéo en ligne (yt-dlp)",
-                scope: OUT_NETWORK,
-                sections: vec![
-                section("Lecture réseau", vec![
-                    out_of_scope(bool_field("network.youtube_dl", "Prise en charge des sites vidéo (yt-dlp)", false), OUT_NETWORK),
-                    out_of_scope(number_field("network.cache_size", "Cache réseau", 64.0, 0.0, 1024.0, 16.0, "Mio"), OUT_NETWORK),
+            page("network", "Vidéo en ligne (yt-dlp)", vec![
+                section("Vidéo en ligne", vec![
+                    choice_field("network.ytdl_quality", "Qualité", &[
+                        "Meilleure qualité", "Jusqu’à 2160p (4K)",
+                        "Jusqu’à 1440p", "Jusqu’à 1080p",
+                        "Jusqu’à 720p", "Jusqu’à 480p", "Audio seul",
+                    ], 3),
                 ]),
-                section("Proxy", vec![
-                    out_of_scope(text_field("network.proxy_host", "Serveur proxy HTTP", ""), OUT_NETWORK),
-                    out_of_scope(number_field("network.proxy_port", "Port du proxy", 8080.0, 0.0, 65535.0, 1.0, ""), OUT_NETWORK),
-                ]),
-                ],
-            },
+            ]),
             page("windows", "Intégration Windows", vec![
                 section("Entretien", vec![
                     bool_field("utilities.clear_cache_on_start", "Vider le cache au démarrage", false),
@@ -3602,8 +3550,8 @@ impl Preferences {
     ///   réglages rapides, via [`AspectRatio`]/[`Rotation`]) ;
     /// - `general.screenshot_folder` → `screenshot-directory` (vide =
     ///   dossier Images, défaut Nami), `video.screenshot_format` →
-    ///   `screenshot-format`, `video.screenshot_quality` →
-    ///   `screenshot-jpeg-quality` ;
+    ///   `screenshot-format`, qualité JPEG fixe 92 et
+    ///   compression PNG fixe 5 façon Nami (aucun réglage) ;
     /// - `audio.max_volume` → `volume-max`, `audio.output_device` →
     ///   `audio-device` (vide = `auto`), `audio.default_delay` →
     ///   `audio-delay` ;
@@ -3638,8 +3586,11 @@ impl Preferences {
     ///   option explicite de l'utilisateur avancé écrase donc le champ
     ///   géré correspondant (y compris `af`).
     ///
-    /// Ne produisent volontairement aucune propriété : les pages Réseau
-    /// et Modules (hors périmètre), et les champs d'application sans
+    /// `network.ytdl_quality` → `ytdl-format` (valeurs
+    /// façon Nami, défaut 1080p).
+    ///
+    /// Ne produisent volontairement aucune propriété : les champs
+    /// d'application sans
     /// équivalent mpv (reprise/historique/volume mémorisé/langue/mises à
     /// jour, thème/animations/barre de titre/contrôles/panneau/curseur,
     /// souris et recherche, raccourcis, entretien et bibliothèque).
@@ -3682,8 +3633,15 @@ impl Preferences {
             "screenshot-format",
             screenshot_format_value(self.pref_choice("video.screenshot_format", 0)).to_string(),
         );
-        let quality = self.pref_number("video.screenshot_quality", 90.0).round().clamp(1.0, 100.0);
-        push(&mut props, "screenshot-jpeg-quality", format!("{}", quality as i64));
+        // Façon Nami : aucun réglage de qualité, valeurs
+        // internes fixes 92 (JPEG) et 5 (PNG).
+        push(&mut props, "screenshot-jpeg-quality", "92".to_string());
+        push(&mut props, "screenshot-png-compression", "5".to_string());
+
+        // Vidéo en ligne façon Nami : qualité yt-dlp
+        // (défaut 1080p), appliquée immédiatement.
+        push(&mut props, "ytdl-format",
+            ytdl_format_value(self.pref_choice("network.ytdl_quality", 3)).to_string());
 
         // Audio : volume, sortie, délai, filtres combinés.
         push(&mut props, "volume-max", fmt_number(self.pref_number("audio.max_volume", 130.0)));
@@ -3762,6 +3720,20 @@ fn screenshot_format_value(choice: usize) -> &'static str {
         2 => "webp",
         3 => "jxl",
         _ => "png",
+    }
+}
+
+/// Valeurs `ytdl-format` façon Nami, dans l'ordre du
+/// choix Qualité (défaut 1080p, index 3).
+fn ytdl_format_value(index: usize) -> &'static str {
+    match index {
+        0 => "bestvideo+bestaudio/best",
+        1 => "bestvideo[height<=?2160]+bestaudio/best",
+        2 => "bestvideo[height<=?1440]+bestaudio/best",
+        4 => "bestvideo[height<=?720]+bestaudio/best",
+        5 => "bestvideo[height<=?480]+bestaudio/best",
+        6 => "bestaudio/best",
+        _ => "bestvideo[height<=?1080]+bestaudio/best",
     }
 }
 
@@ -5537,17 +5509,15 @@ mod tests {
                 "Configuration mpv",
             ]
         );
-        // Captures unique façon Nami : dossier, format
-        // et qualité sur la même page, nulle part
-        // ailleurs ; aucun champ vivant perdu dans le
-        // regroupement (identifiants historiques).
+        // Captures unique façon Nami : dossier et format
+        // seuls, aucune qualité réglable (92/5 internes) ;
+        // aucun champ vivant perdu dans le regroupement.
         let captures = prefs.page("screenshots").unwrap();
         let capture_ids: Vec<_> =
             captures.fields().map(|f| f.id).collect();
         assert_eq!(capture_ids, [
             "general.screenshot_folder",
             "video.screenshot_format",
-            "video.screenshot_quality",
         ]);
         for id in [
             "video.hardware_decoding", "audio.max_volume",
@@ -5607,23 +5577,24 @@ mod tests {
     }
 
     #[test]
-    fn video_en_ligne_hors_perimetre() {
+    fn video_en_ligne_qualite_nami() {
+        // Page Vidéo en ligne façon Nami : un seul choix
+        // Qualité, défaut 1080p, branché à ytdl-format ;
+        // anciens champs réseau morts purgés.
         let prefs = Preferences::new();
-        for page_id in ["network"] {
-            let page = prefs.page(page_id).expect("page présente");
-            assert!(page.scope.is_out_of_scope(), "{page_id}");
-            assert!(page.scope.reason().is_some(), "{page_id} doit dire pourquoi");
-            for field in page.fields() {
-                assert!(field.scope.is_out_of_scope(), "champ {} non marqué", field.id);
-            }
-        }
-        // Les autres pages sont dans le périmètre du lecteur.
-        for page in &prefs.pages {
-            if page.id != "network" {
-                assert_eq!(page.scope, Scope::InScope, "{}", page.id);
-                assert!(page.fields().all(|f| f.scope == Scope::InScope), "{}", page.id);
-            }
-        }
+        let page = prefs.page("network").expect("page présente");
+        let ids: Vec<_> = page.fields().map(|f| f.id).collect();
+        assert_eq!(ids, ["network.ytdl_quality"]);
+        assert_eq!(
+            prefs.field("network.ytdl_quality").unwrap()
+                .selected_choice_label(),
+            Some("Jusqu’à 1080p"));
+        assert_eq!(ytdl_format_value(0), "bestvideo+bestaudio/best");
+        assert_eq!(ytdl_format_value(3),
+            "bestvideo[height<=?1080]+bestaudio/best");
+        assert_eq!(ytdl_format_value(6), "bestaudio/best");
+        assert_eq!(ytdl_format_value(99),
+            "bestvideo[height<=?1080]+bestaudio/best");
     }
 
     #[test]
@@ -5896,7 +5867,9 @@ mod tests {
             ("video-rotate", "0"),
             ("screenshot-directory", expected_screenshot_dir.as_str()),
             ("screenshot-format", "png"),
-            ("screenshot-jpeg-quality", "90"),
+            ("screenshot-jpeg-quality", "92"),
+            ("screenshot-png-compression", "5"),
+            ("ytdl-format", "bestvideo[height<=?1080]+bestaudio/best"),
             ("volume-max", "130"),
             ("audio-device", "auto"),
             ("audio-delay", "0"),
@@ -5935,7 +5908,6 @@ mod tests {
         set(&mut prefs, "video.default_rotation", SettingValue::Choice(1)); // 90°
         set(&mut prefs, "general.screenshot_folder", SettingValue::Text(" D:\\Mes captures ".into()));
         set(&mut prefs, "video.screenshot_format", SettingValue::Choice(1));
-        set(&mut prefs, "video.screenshot_quality", SettingValue::Number(75.0));
         set(&mut prefs, "audio.max_volume", SettingValue::Number(150.0));
         set(&mut prefs, "audio.output_device", SettingValue::Text("wasapi/{abc-123}".into()));
         set(&mut prefs, "audio.default_delay", SettingValue::Number(-0.25));
@@ -5961,7 +5933,8 @@ mod tests {
         assert_eq!(prop(&props, "video-rotate"), Some("90"));
         assert_eq!(prop(&props, "screenshot-directory"), Some("D:\\Mes captures"));
         assert_eq!(prop(&props, "screenshot-format"), Some("jpeg"));
-        assert_eq!(prop(&props, "screenshot-jpeg-quality"), Some("75"));
+        assert_eq!(prop(&props, "screenshot-jpeg-quality"), Some("92"));
+        assert_eq!(prop(&props, "screenshot-png-compression"), Some("5"));
         assert_eq!(prop(&props, "volume-max"), Some("150"));
         assert_eq!(prop(&props, "audio-device"), Some("wasapi/{abc-123}"));
         assert_eq!(prop(&props, "audio-delay"), Some("-0.25"));
@@ -6129,10 +6102,12 @@ mod tests {
     fn prefs_mpv_hors_perimetre_et_app_sans_effet() {
         let defaults = Preferences::new().mpv_properties();
         let mut prefs = Preferences::new();
-        // Hors périmètre : la vidéo en ligne ne doit rien émettre.
-        prefs.field_mut("network.youtube_dl").unwrap().set_bool(true);
-        prefs.field_mut("network.cache_size").unwrap().set_number(512.0);
-        prefs.field_mut("network.proxy_host").unwrap().set_text("proxy.exemple");
+        // Anciens champs réseau morts purgés : plus aucun
+        // identifiant network.* hors qualité yt-dlp.
+        assert!(prefs.field("network.youtube_dl").is_none());
+        assert!(prefs.field("network.cache_size").is_none());
+        assert!(prefs.field("network.proxy_host").is_none());
+        assert!(prefs.field("network.proxy_port").is_none());
         // Champs d'application sans équivalent mpv.
         prefs.field_mut("general.resume_playback").unwrap().set_bool(false);
         prefs.field_mut("general.language").unwrap().set_choice(1);

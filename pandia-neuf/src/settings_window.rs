@@ -168,8 +168,7 @@ pub fn section_title_lang(fr_title: &str, lang_en: bool) -> &str {
         "Langues" => "Languages",
         "Chargement" => "Loading",
         "Synchronisation" => "Synchronization",
-        "Lecture réseau" => "Network Playback",
-        "Proxy" => "Proxy",
+        "Vidéo en ligne" => "Online Video",
         "Souris" => "Mouse",
         "Recherche" => "Seek",
         "Profil" => "Profile",
@@ -341,7 +340,6 @@ fn field_en(id: &str) -> Option<FieldEn> {
             "Screenshot Format",
             &["png", "jpg", "webp", "jxl"],
         ),
-        "video.screenshot_quality" => fen("JPEG Quality"),
         "audio.max_volume" => fen("Maximum Volume"),
         "audio.normalize" => fen("Volume Normalization"),
         "audio.output_device" => fen("Output Device"),
@@ -359,10 +357,11 @@ fn field_en(id: &str) -> Option<FieldEn> {
         "subtitles.position" => fen("Vertical Position (100 = Bottom)"),
         "subtitles.secondary_position" => fen("Secondary Position (0 = Top)"),
         "subtitles.default_delay" => fen("Default Delay"),
-        "network.youtube_dl" => fen("Video Site Support (yt-dlp)"),
-        "network.cache_size" => fen("Network Cache"),
-        "network.proxy_host" => fen("HTTP Proxy Server"),
-        "network.proxy_port" => fen("Proxy Port"),
+        "network.ytdl_quality" => fen_choice(
+            "Quality",
+            &["Best quality", "Up to 2160p (4K)", "Up to 1440p",
+              "Up to 1080p", "Up to 720p", "Up to 480p", "Audio only"],
+        ),
         "controls.click_action" => fen_choice(
             "Single Click",
             &["Play / Pause", "Full Screen", "Do nothing"],
@@ -441,23 +440,6 @@ pub fn field_choice_label_lang<'a>(
             .and_then(|options| options.get(index).copied())
             .unwrap_or(fr),
     )
-}
-
-/// Raison hors périmètre dans la langue de l'interface :
-/// la vidéo en ligne est la seule raison du modèle.
-pub fn scope_reason_lang<'a>(
-    field: &'a crate::panels::SettingField,
-    lang_en: bool,
-) -> Option<&'a str> {
-    let fr = field.scope.reason()?;
-    if !lang_en {
-        return Some(fr);
-    }
-    Some(if field.id.starts_with("network.") {
-        "network playback not included: Pandia plays local files"
-    } else {
-        fr
-    })
 }
 
 /// Unité de champ numérique dans la langue de
@@ -775,7 +757,7 @@ mod tests {
                 let en = section_title_lang(section.title, true);
                 assert!(
                     en != section.title
-                        || ["Volume", "Proxy"]
+                        || ["Volume"]
                             .contains(&section.title),
                     "section sans traduction : {}",
                     section.title
@@ -865,21 +847,10 @@ mod tests {
                     }
                     (_, None) => {}
                 }
-                // Raison hors périmètre traduite, jamais la
-                // phrase française en interface anglaise.
-                if let Some(fr_reason) = field.scope.reason() {
-                    let en_reason =
-                        scope_reason_lang(field, true).unwrap();
-                    assert_ne!(en_reason, fr_reason, "{}", field.id);
-                    assert_eq!(
-                        scope_reason_lang(field, false),
-                        Some(fr_reason)
-                    );
-                }
             }
         }
         assert_eq!(count, prefs.field_count());
-        assert!(count >= 100, "modèle réel : {count} champs");
+        assert!(count >= 95, "modèle réel : {count} champs");
         // Identifiants uniques : aucune collision de table.
         let mut ids: Vec<&str> = prefs
             .pages
@@ -918,21 +889,18 @@ mod tests {
             for field in page.fields() {
                 let _ = field_label_lang(field, true);
                 let _ = field_choice_label_lang(field, true);
-                let _ = scope_reason_lang(field, true);
             }
         }
         assert_eq!(prefs.serialize(), before);
         // Branchements réels dans la fenêtre : ligne,
-        // Parcourir/Narrator, modale texte, notice hors
-        // périmètre et titre du sélecteur passent par la
+        // Parcourir/Narrator, modale texte et titre du
+        // sélecteur passent par la
         // table, jamais par le libellé français direct.
         let main = include_str!("main.rs");
         for needle in [
             "field_choice_label_lang(",
 
-            "scope_reason_lang(",
             "field_label_lang(\n                                    field, en)",
-            "out of scope for the player",
             "Browse… — {}, currently {current}",
         ] {
             assert!(main.contains(needle), "branchement absent : {needle}");
@@ -1030,7 +998,7 @@ mod tests {
             "utilities.export_folder",
             "general.ignored_update_version",
             "subtitles.font",
-            "network.proxy_host",
+            "network.ytdl_quality",
             "shortcuts.screenshot",
             "",
         ] {

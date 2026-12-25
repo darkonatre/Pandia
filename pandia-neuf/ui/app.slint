@@ -9400,7 +9400,7 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center; single-line: true;
                             }
                             if root.keybinding-key-field == "": Text {
-                                accessible-role: none; x: 10px;
+                                accessible-role: none; x: 10px; width: parent.width - 20px;
                                 text: "e.g. Ctrl+r";
                                 font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text-secondary;
                                 vertical-alignment: center;
@@ -9422,16 +9422,16 @@ export component SettingsWindow inherits Window {
                                 vertical-alignment: center; single-line: true;
                             }
                             if root.keybinding-command-field == "": Text {
-                                accessible-role: none; x: 10px;
+                                accessible-role: none; x: 10px; width: parent.width - 20px;
                                 text: "e.g. seek 10; show-text Forward";
                                 font-family: "Cascadia Mono"; font-size: 12px; color: Palette.text-secondary;
                                 vertical-alignment: center; overflow: elide;
                             }
                         }
                         Rectangle {
-                            width: 120px; height: 32px; border-radius: 4px;
+                            width: 180px; height: 32px; border-radius: 4px;
                             background: Palette.veil-08; border-width: 1px; border-color: Palette.veil-18;
-                            Text { accessible-role: none; text: root.lang-en ? "Add / update" : "Ajouter / mettre à jour"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+                            Text { accessible-role: none; width: parent.width; text: root.lang-en ? "Add / update" : "Ajouter / mettre à jour"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                             TouchArea {
                                 accessible-role: button;
                                 accessible-label: root.lang-en ? "Add / update" : "Ajouter / mettre à jour";
@@ -9444,7 +9444,7 @@ export component SettingsWindow inherits Window {
                             width: 96px; height: 32px; border-radius: 4px;
                             background: Palette.veil-08; border-width: 1px; border-color: Palette.veil-18;
                             opacity: root.keybinding-selected >= 0 && root.keybinding-rows[root.keybinding-selected].editable ? 1 : 0.45;
-                            Text { accessible-role: none; text: root.lang-en ? "Delete" : "Supprimer"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { accessible-role: none; width: parent.width; text: root.lang-en ? "Delete" : "Supprimer"; font-size: 14px; color: Palette.text; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
                             TouchArea {
                                 accessible-role: button;
                                 accessible-label: root.lang-en ? "Delete" : "Supprimer";

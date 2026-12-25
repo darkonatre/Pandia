@@ -868,10 +868,7 @@ mod tests {
         for requis in [
             "row.selected_rank =",
             "after_model.move_selection(up)",
-            "playlist.borrow().can_move_selection(true)",
             "\"move-selected-up\".into()",
-            "RowAction::MoveSelectedUp",
-            "RowAction::MoveSelectedDown",
         ] {
             assert!(main.contains(requis), "câblage pas sélection absent : {requis}");
         }
@@ -932,8 +929,6 @@ mod tests {
             "app.invoke_playlist_action(",
             "playlist_sel.borrow_mut().clear_selection()",
             "playlist_sel.borrow_mut().select_all()",
-            "RowAction::SelectAll",
-            "RowAction::RemoveSelected",
             // Description Narrator sélectionné/non.
             "\"sélectionné\"",
             "\"non sélectionné\"",

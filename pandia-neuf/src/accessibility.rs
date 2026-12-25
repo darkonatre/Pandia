@@ -151,7 +151,6 @@ mod tests {
             "has_submenu: !it.submenu.is_empty(),",
             "fn panel_row(",
             "SettingKind::Bool",
-            "scope_reason_lang(",
             "app.set_pos_secs(pos_secs);",
             "app.set_dur_secs(dur_secs);",
             "app.on_sidebar_set_width(move |panel, width| {",
@@ -201,8 +200,7 @@ mod tests {
             assert!(!ui.contains(gone), "texte français en dur revenu : {gone}");
         }
         // OSD volume/vitesse et boucle menu suivent la langue.
-        for needle in ["Muted · volume", "Volume: {}", "Speed: {}×",
-                       "confirmation_message_lang("] {
+        for needle in ["Muted · volume", "Volume: {}", "Speed: {}×"] {
             assert!(MAIN.contains(needle), "OSD non traduit : {needle}");
         }
     }

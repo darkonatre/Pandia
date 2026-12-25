@@ -58,6 +58,50 @@ pub fn script_opts_value(path: &Path) -> String {
     format!("ytdl_hook-ytdl_path={escaped}")
 }
 
+/// Adresse de site de streaming façon Nami : http/https
+/// dont le chemin ne désigne pas un fichier média direct
+/// (extension absente, `.html`, `.htm`, `.php` ou
+/// `.aspx`) — ce que mpv confierait à yt-dlp. Un flux
+/// direct (`.mp4`, `.m3u8`…), un schéma rtsp/rtmp, un
+/// fichier local ou une adresse illisible ne demandent
+/// pas yt-dlp. Pur et testé, valeurs seules reprises.
+pub fn looks_like_streaming_site(url: &str) -> bool {
+    let clean = url.trim();
+    if clean.is_empty()
+        || clean.chars().any(|c| c.is_control() || c == ' ')
+    {
+        return false;
+    }
+    let lower = clean.to_ascii_lowercase();
+    let rest = match lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+    {
+        Some(rest) => rest,
+        None => return false,
+    };
+    // Hôte obligatoire avant le premier séparateur.
+    let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    if host_end == 0 {
+        return false;
+    }
+    let path = &rest[host_end..];
+    let path = path.split(['?', '#']).next().unwrap_or("");
+    let segment = path.rsplit('/').next().unwrap_or("");
+    let extension = match segment.rfind('.') {
+        Some(dot) if dot + 1 < segment.len() => &segment[dot..],
+        _ => "",
+    };
+    matches!(extension, "" | ".html" | ".htm" | ".php" | ".aspx")
+}
+
+/// Invite à proposer : site de streaming et copie
+/// yt-dlp absente. Installée, l'ouverture part
+/// directement, sans invite.
+pub fn needs_ytdlp(url: &str, installed: bool) -> bool {
+    !installed && looks_like_streaming_site(url)
+}
+
 /// Version affichable : sortie `--version` bornée et
 /// filtrée (chiffres, points, tirets), jamais du texte
 /// arbitraire venu de l'exécutable.
@@ -458,6 +502,43 @@ mod tests {
         );
         assert!(exe_path().ends_with("yt-dlp.exe"));
         assert!(exe_path().parent().is_some_and(|p| p.ends_with("mpv")));
+    }
+
+    #[test]
+    fn site_streaming_facon_nami() {
+        for oui in [
+            "https://www.youtube.com/watch?v=abc",
+            "https://youtu.be/abc123",
+            "http://exemple.test/video",
+            "https://exemple.test/",
+            "https://exemple.test",
+            "https://exemple.test/page.html?x=1",
+            "https://EXEMPLE.test/PAGE.PHP",
+            "https://exemple.test/a/b.aspx#frag",
+            "  https://exemple.test/watch  ",
+        ] {
+            assert!(looks_like_streaming_site(oui), "{oui}");
+        }
+        for non in [
+            "https://exemple.test/film.mp4",
+            "https://exemple.test/flux.m3u8",
+            "https://exemple.test/son.mp3?token=1",
+            "rtsp://exemple.test/flux",
+            "rtmp://exemple.test/flux",
+            "file:///D:/film.mkv",
+            "D:\\films\\film.mkv",
+            "https://",
+            "https:///sans-hote",
+            "pas une adresse",
+            "",
+            "https://exemple.test/espace ici",
+        ] {
+            assert!(!looks_like_streaming_site(non), "{non}");
+        }
+        // Installé : plus d'invite, ouverture directe.
+        assert!(needs_ytdlp("https://youtu.be/abc", false));
+        assert!(!needs_ytdlp("https://youtu.be/abc", true));
+        assert!(!needs_ytdlp("https://exemple.test/f.mp4", false));
     }
 
     #[test]

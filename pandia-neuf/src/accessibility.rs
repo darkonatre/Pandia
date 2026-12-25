@@ -104,9 +104,11 @@ mod tests {
         let ui = ui();
         // Une seule copie OSD annoncée, notice Réglages,
         // pieds Journal/Inspecteur, bandeau mise à jour
-        // et progression : six régions live, aucun
-        // compteur de recherche historique (Nami).
-        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 6,
+        // et progression, invite yt-dlp et panneaux du
+        // dialogue d'adresse (erreurs/succès annoncés) :
+        // neuf régions live, aucun compteur de
+        // recherche historique (Nami).
+        assert_eq!(ui.matches("accessible-live-region: polite;").count(), 9,
                    "régions live dupliquées ou perdues");
         assert!(ui.contains("accessible-label: root.notice;"),
                 "OSD live doit lire la notice courante, pas le texte de fondu");

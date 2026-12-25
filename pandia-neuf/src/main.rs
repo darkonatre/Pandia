@@ -6251,6 +6251,67 @@ fn apply_music_list_result(
 /// comme un état incohérent, jamais masqué. Sans libmpv,
 /// le choix est seulement persisté et la notice le dit
 /// honnêtement.
+/// Lance le téléchargement yt-dlp vérifié en
+/// arrière-plan (un seul à la fois), progression par
+/// l'état partagé consommé par la minuterie. Partagé
+/// par le bouton Réglages, l'invite à l'ouverture
+/// d'une adresse de streaming et le panneau du
+/// dialogue d'adresse, façon Nami : aucun moteur
+/// dupliqué, aucun téléchargement sans clic explicite.
+/// Rend faux si un téléchargement est déjà en cours.
+fn start_ytdlp_download(
+    state: &Arc<Mutex<pandia_neuf::ytdlp::YtdlpUiState>>,
+    lang_en: bool,
+) -> bool {
+    {
+        let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.downloading {
+            return false;
+        }
+        st.downloading = true;
+        st.progress = 0.0;
+        st.error = None;
+        st.dirty = true;
+    }
+    let state = state.clone();
+    std::thread::spawn(move || {
+        let progress_state = state.clone();
+        let mut last = -1.0f32;
+        let outcome = pandia_neuf::ytdlp::install_or_update(
+            lang_en,
+            &mut |value| {
+                if (value - last).abs() < 0.01 && value < 1.0 {
+                    return;
+                }
+                last = value;
+                if let Ok(mut st) = progress_state.lock() {
+                    st.progress = value;
+                    st.dirty = true;
+                }
+            },
+        );
+        if let Ok(mut st) = state.lock() {
+            st.downloading = false;
+            st.progress = 0.0;
+            st.dirty = true;
+            match outcome {
+                Ok(version) => {
+                    st.version =
+                        (!version.is_empty()).then_some(version);
+                    st.probed = true;
+                    st.error = None;
+                    st.just_installed = true;
+                }
+                Err(e) => {
+                    st.error = Some(e);
+                    st.error_lang_en = lang_en;
+                }
+            }
+        }
+    });
+    true
+}
+
 fn apply_audio_device(
     app: &App,
     player: &Rc<RefCell<Option<Mpv>>>,
@@ -10335,6 +10396,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Ouverture d'une adresse portée : titre annoncé par
     // une liste si présent, sinon adresse sans identifiants
     // (jamais le userinfo affiché, comme queue_title).
+    // Adresse de streaming en attente de l'invite
+    // yt-dlp façon Nami : (élément, ajouter à la liste
+    // au lieu de lire). Annuler la jette sans rien
+    // ouvrir ; téléchargement réussi l'ouvre.
+    let ytdlp_pending: Rc<RefCell<Option<(
+        pandia_neuf::launch::LaunchItem,
+        bool,
+    )>>> = Rc::new(RefCell::new(None));
     let open_url_item: Rc<dyn Fn(pandia_neuf::launch::LaunchItem)> = {
         let player = player.clone();
         let state = state.clone();
@@ -10345,9 +10414,44 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top_url = always_on_top.clone();
         let current_url = current_path.clone();
         let resume_url = pending_resume.clone();
+        let pending_url = ytdlp_pending.clone();
+        let ytdlp_url = ytdlp_state.clone();
         Rc::new(move |item: pandia_neuf::launch::LaunchItem| {
             let url = item.path.trim().to_string();
             if url.is_empty() { return; }
+            // Invite yt-dlp façon Nami : site de
+            // streaming sans yt-dlp installé, on propose
+            // le téléchargement avant d'ouvrir, rien ne
+            // part vers mpv sans le choix de Redouane.
+            // Flux direct ou yt-dlp présent : ouverture
+            // immédiate, aucune invite.
+            if pandia_neuf::ytdlp::needs_ytdlp(
+                &url,
+                pandia_neuf::ytdlp::is_installed(),
+            ) {
+                *pending_url.borrow_mut() = Some((item, false));
+                if let Some(app) = weak.upgrade() {
+                    app.set_ytdlp_prompt_text(
+                        if app.get_lang_en() {
+                            "Playing this kind of URL requires yt-dlp. Download it from the official source and Pandia will use it automatically."
+                        } else {
+                            "Lire ce type d'adresse nécessite yt-dlp. Télécharge-le depuis la source officielle et Pandia l'utilisera automatiquement."
+                        }.into());
+                    // Téléchargement déjà lancé depuis le
+                    // panneau du dialogue : l'invite le
+                    // montre en cours, jamais un faux
+                    // bouton actif.
+                    let (downloading, progress) =
+                        match ytdlp_url.lock() {
+                            Ok(st) => (st.downloading, st.progress),
+                            Err(_) => (false, 0.0),
+                        };
+                    app.set_ytdlp_downloading(downloading);
+                    app.set_ytdlp_progress(progress);
+                    app.set_ytdlp_prompt_open(true);
+                }
+                return;
+            }
             let title = item.display_title();
             // Adresse audio (.mp3…) : même carré automatique
             // qu'un fichier local ; flux vidéo : film.
@@ -10486,6 +10590,139 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
+    {
+        // Boutons de l'invite yt-dlp : Télécharger part
+        // en arrière-plan (progression par la
+        // minuterie, ouverture de l'adresse en attente
+        // au succès), Annuler jette l'adresse sans rien
+        // ouvrir ni télécharger.
+        let weak = app.as_weak();
+        let state = ytdlp_state.clone();
+        app.on_ytdlp_prompt_download(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if start_ytdlp_download(&state, app.get_lang_en()) {
+                app.set_ytdlp_downloading(true);
+                app.set_ytdlp_progress(0.0);
+            }
+        });
+        let weak = app.as_weak();
+        let pending = ytdlp_pending.clone();
+        let state = ytdlp_state.clone();
+        app.on_ytdlp_prompt_cancel(move || {
+            let downloading = state.lock()
+                .map(|st| st.downloading).unwrap_or(false);
+            if downloading {
+                return;
+            }
+            *pending.borrow_mut() = None;
+            if let Some(app) = weak.upgrade() {
+                app.set_ytdlp_prompt_open(false);
+            }
+        });
+        // Panneau yt-dlp du dialogue d'adresse façon
+        // Nami : le texte tapé décide de la visibilité,
+        // le bouton télécharge sans fermer le dialogue,
+        // « Ajouter à la liste » met en file sans lire
+        // (invite d'abord si streaming sans yt-dlp).
+        let weak = app.as_weak();
+        app.on_url_text_changed(move |text| {
+            let Some(app) = weak.upgrade() else { return };
+            let visible = pandia_neuf::ytdlp::needs_ytdlp(
+                text.as_str(),
+                pandia_neuf::ytdlp::is_installed());
+            app.set_url_ytdlp_visible(visible);
+            if visible {
+                app.set_url_ytdlp_text(
+                    if app.get_lang_en() {
+                        "Playing this kind of URL requires yt-dlp. Download it from the official source and Pandia will use it automatically."
+                    } else {
+                        "Lire ce type d'adresse nécessite yt-dlp. Télécharge-le depuis la source officielle et Pandia l'utilisera automatiquement."
+                    }.into());
+                app.set_url_ytdlp_button_visible(true);
+            }
+        });
+        let weak = app.as_weak();
+        let state = ytdlp_state.clone();
+        app.on_url_ytdlp_download(move || {
+            let Some(app) = weak.upgrade() else { return };
+            if start_ytdlp_download(&state, app.get_lang_en()) {
+                app.set_ytdlp_downloading(true);
+                app.set_ytdlp_progress(0.0);
+            }
+        });
+        let weak = app.as_weak();
+        let pending = ytdlp_pending.clone();
+        let queue_items = queue_items.clone();
+        app.on_open_url_append(move |url| {
+            let input = url.trim().to_string();
+            if input.is_empty() {
+                return;
+            }
+            if pandia_neuf::ytdlp::needs_ytdlp(
+                &input,
+                pandia_neuf::ytdlp::is_installed())
+            {
+                *pending.borrow_mut() = Some((
+                    pandia_neuf::launch::LaunchItem::new(
+                        input),
+                    true));
+                if let Some(app) = weak.upgrade() {
+                    app.set_ytdlp_prompt_text(
+                        if app.get_lang_en() {
+                            "Playing this kind of URL requires yt-dlp. Download it from the official source and Pandia will use it automatically."
+                        } else {
+                            "Lire ce type d'adresse nécessite yt-dlp. Télécharge-le depuis la source officielle et Pandia l'utilisera automatiquement."
+                        }.into());
+                    app.set_ytdlp_downloading(false);
+                    app.set_ytdlp_progress(0.0);
+                    app.set_ytdlp_prompt_open(true);
+                }
+                return;
+            }
+            queue_items(vec![
+                pandia_neuf::launch::LaunchItem::new(input)]);
+        });
+        // Liste déroulante périphérique : choix =
+        // moteur vérifié existant, survol = sélection,
+        // fermeture sans changement. Indice revérifié
+        // sur la liste fraîche au moment du choix.
+        let weak = app.as_weak();
+        let state = audio_device_state.clone();
+        let player_pick = player.clone();
+        let prefs_pick = prefs.clone();
+        app.on_audio_device_pick(move |index| {
+            let Some(app) = weak.upgrade() else { return };
+            app.set_audio_device_open(false);
+            let entry = {
+                let st = state.borrow();
+                pandia_neuf::audio_devices::dropdown_entries(
+                    st.current.as_deref(),
+                    &st.devices,
+                    app.get_lang_en())
+                    .into_iter()
+                    .nth(index.max(0) as usize)
+            };
+            if let Some((name, label, _)) = entry {
+                apply_audio_device(
+                    &app, &player_pick, &prefs_pick,
+                    &name, &label);
+            }
+        });
+        let weak = app.as_weak();
+        app.on_audio_device_hover(move |index| {
+            if let Some(app) = weak.upgrade() {
+                if app.get_audio_device_open() {
+                    app.set_audio_device_selected(index);
+                }
+            }
+        });
+        let weak = app.as_weak();
+        app.on_audio_device_close(move || {
+            if let Some(app) = weak.upgrade() {
+                app.set_audio_device_open(false);
+            }
+        });
+    }
     {
         // Champ adresse : une liste locale tapée (chemin ou
         // file://) se déplie comme au lancement, titres et
@@ -11847,10 +12084,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // Périphérique de sortie façon
                             // Nami, sous le volume : choix
                             // courant relu des événements
-                            // libmpv, clic = suivant dans la
-                            // liste (Auto d'abord), appliqué
-                            // et persisté par le moteur
-                            // vérifié existant.
+                            // libmpv, clic = liste déroulante
+                            // (Auto d'abord, coche sur le
+                            // courant), choix appliqué et
+                            // persisté par le moteur vérifié.
                             {
                                 let st = audio_device_state.borrow();
                                 let label =
@@ -12208,6 +12445,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh = refresh_panel.clone();
         let player = player.clone();
         let prefs = prefs.clone();
+        let weak = app.as_weak();
+        let pending = ytdlp_pending.clone();
+        let open_url_item = open_url_item.clone();
+        let queue_items = queue_items.clone();
         ytdlp_timer.start(
             slint::TimerMode::Repeated,
             std::time::Duration::from_millis(100),
@@ -12229,6 +12470,85 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         for (k, v) in prefs.borrow().mpv_properties() {
                             if k == "ytdl-format" {
                                 m.set_string(&k, &v);
+                            }
+                        }
+                    }
+                }
+                // Invite yt-dlp : progression publiée,
+                // échec dit dans la modale (choix
+                // rouvert), succès = adresse en attente
+                // ouverte ou ajoutée à la liste, modale
+                // fermée. Hors invite, aucun effet.
+                if let Some(app) = weak.upgrade() {
+                    if app.get_ytdlp_prompt_open() {
+                        let (downloading, progress, error) =
+                            match state.lock() {
+                                Ok(st) => (st.downloading,
+                                           st.progress,
+                                           st.error.clone()),
+                                Err(_) => (false, 0.0, None),
+                            };
+                        app.set_ytdlp_downloading(downloading);
+                        app.set_ytdlp_progress(progress);
+                        if dirty && !downloading {
+                            if let Some(error) = error {
+                                app.set_ytdlp_prompt_text(
+                                    error.into());
+                            }
+                        }
+                    }
+                    // Panneau du dialogue d'adresse :
+                    // progression, échec dit dans le
+                    // panneau, succès = version affichée
+                    // et bouton retiré, dialogue gardé
+                    // ouvert comme Nami.
+                    if app.get_url_open()
+                        && app.get_url_ytdlp_visible()
+                    {
+                        let (downloading, progress, error,
+                             version) = match state.lock() {
+                            Ok(st) => (st.downloading,
+                                        st.progress,
+                                        st.error.clone(),
+                                        st.version.clone()),
+                            Err(_) => (false, 0.0, None, None),
+                        };
+                        app.set_ytdlp_downloading(downloading);
+                        app.set_ytdlp_progress(progress);
+                        if installed {
+                            app.set_url_ytdlp_text(
+                                match (&version,
+                                       app.get_lang_en()) {
+                                    (Some(v), true) =>
+                                        format!("yt-dlp installed: {v}"),
+                                    (Some(v), false) =>
+                                        format!("yt-dlp installé : {v}"),
+                                    (None, true) =>
+                                        "yt-dlp installed".to_string(),
+                                    (None, false) =>
+                                        "yt-dlp installé".to_string(),
+                                }.into());
+                            app.set_url_ytdlp_button_visible(
+                                false);
+                        } else if dirty && !downloading {
+                            if let Some(error) = error {
+                                app.set_url_ytdlp_text(
+                                    error.into());
+                                app.set_url_ytdlp_button_visible(
+                                    true);
+                            }
+                        }
+                    }
+                    if installed {
+                        let waiting =
+                            pending.borrow_mut().take();
+                        if let Some((item, append)) = waiting {
+                            app.set_ytdlp_prompt_open(false);
+                            app.set_ytdlp_downloading(false);
+                            if append {
+                                queue_items(vec![item]);
+                            } else {
+                                open_url_item(item);
                             }
                         }
                     }
@@ -12758,61 +13078,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if field_id
                     == pandia_neuf::settings_window::YTDLP_INSTALL_ID
                 {
-                    let lang_en = app.get_lang_en();
+                    if start_ytdlp_download(
+                        &ytdlp_state, app.get_lang_en())
                     {
-                        let mut st = ytdlp_state.lock()
-                            .unwrap_or_else(|e| e.into_inner());
-                        if st.downloading {
-                            return;
-                        }
-                        st.downloading = true;
-                        st.progress = 0.0;
-                        st.error = None;
-                        st.dirty = true;
+                        refresh();
                     }
-                    refresh();
-                    let state = ytdlp_state.clone();
-                    std::thread::spawn(move || {
-                        let progress_state = state.clone();
-                        let mut last = -1.0f32;
-                        let outcome =
-                            pandia_neuf::ytdlp::install_or_update(
-                                lang_en,
-                                &mut |value| {
-                                    if (value - last).abs() < 0.01
-                                        && value < 1.0
-                                    {
-                                        return;
-                                    }
-                                    last = value;
-                                    if let Ok(mut st) =
-                                        progress_state.lock()
-                                    {
-                                        st.progress = value;
-                                        st.dirty = true;
-                                    }
-                                },
-                            );
-                        if let Ok(mut st) = state.lock() {
-                            st.downloading = false;
-                            st.progress = 0.0;
-                            st.dirty = true;
-                            match outcome {
-                                Ok(version) => {
-                                    st.version =
-                                        (!version.is_empty())
-                                            .then_some(version);
-                                    st.probed = true;
-                                    st.error = None;
-                                    st.just_installed = true;
-                                }
-                                Err(e) => {
-                                    st.error = Some(e);
-                                    st.error_lang_en = lang_en;
-                                }
-                            }
-                        }
-                    });
                     return;
                 }
                 // Bouton « Vérifier maintenant » façon
@@ -15352,21 +15622,47 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, 2) => {
                             // Périphérique de sortie façon
-                            // Nami (ligne 2) : clic = choix
-                            // suivant, moteur vérifié avec
-                            // retour arrière et persistance.
+                            // Nami (ligne 2) : clic = liste
+                            // déroulante (Auto en tête, coche
+                            // sur le courant), choix appliqué
+                            // par le moteur vérifié avec retour
+                            // arrière et persistance. Aucun
+                            // cycle aveugle au clic.
                             if idx == 2 {
-                                let (name, label) = {
+                                let entries = {
                                     let st =
                                         audio_device_panel.borrow();
-                                    pandia_neuf::audio_devices::next_device(
+                                    pandia_neuf::audio_devices::dropdown_entries(
                                         st.current.as_deref(),
                                         &st.devices,
                                         app.get_lang_en())
                                 };
-                                apply_audio_device(
-                                    &app, &player, &prefs,
-                                    &name, &label);
+                                let selected = entries.iter()
+                                    .position(|e| e.2)
+                                    .unwrap_or(0);
+                                let rows: Vec<MenuRow> =
+                                    entries.iter().map(
+                                        |(_, label, checked)| {
+                                            let clean =
+                                                pandia_neuf::menus::clean_menu_label(label)
+                                                    .unwrap_or_else(|| label.clone());
+                                            MenuRow {
+                                                label: clean.clone().into(),
+                                                enabled: true,
+                                                separator: false,
+                                                accessible_label: clean.into(),
+                                                checkable: true,
+                                                checked: *checked,
+                                                has_submenu: false,
+                                                shortcut: "".into(),
+                                            }
+                                        }).collect();
+                                app.set_audio_device_items(
+                                    slint::ModelRc::new(
+                                        slint::VecModel::from(rows)));
+                                app.set_audio_device_selected(
+                                    selected as i32);
+                                app.set_audio_device_open(true);
                             // Égaliseur (3 préréglage, 4 bloc
                             // vertical inerte au clic de ligne,
                             // 5 réinitialiser) : clic = pas +1
@@ -20045,6 +20341,66 @@ mod tests {
     }
 
     #[test]
+    fn invite_ytdlp_ouverture_streaming_cablee() {
+        // Façon Nami : adresse de site de streaming
+        // sans yt-dlp = invite avant ouverture,
+        // Télécharger/Annuler, progression, adresse en
+        // attente ouverte au succès seulement.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for requis in [
+            "needs_ytdlp(",
+            "ytdlp_pending",
+            "on_ytdlp_prompt_download",
+            "on_ytdlp_prompt_cancel",
+            "start_ytdlp_download(",
+            "set_ytdlp_prompt_open(true)",
+        ] {
+            assert!(prod.contains(requis),
+                    "invite yt-dlp absente : {requis}");
+        }
+        let ui = include_str!("../ui/app.slint");
+        for requis in [
+            "ytdlp-prompt-open",
+            "yt-dlp est requis",
+            "ytdlp-prompt-download",
+            "ytdlp-prompt-cancel",
+        ] {
+            assert!(ui.contains(requis),
+                    "modale yt-dlp absente : {requis}");
+        }
+    }
+
+    #[test]
+    fn panneau_ytdlp_dialogue_adresse_cable() {
+        // Façon Nami : panneau dans le dialogue
+        // d'adresse (texte 12, progression, bouton),
+        // placeholder, Ajouter à la liste.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for requis in [
+            "on_url_text_changed",
+            "on_url_ytdlp_download",
+            "on_open_url_append",
+            "set_url_ytdlp_visible",
+            "yt-dlp installé :",
+        ] {
+            assert!(prod.contains(requis),
+                    "panneau yt-dlp absent : {requis}");
+        }
+        let ui = include_str!("../ui/app.slint");
+        for requis in [
+            "url-ytdlp-visible",
+            "Ajouter à la liste",
+            "page type YouTube",
+            "url-text-changed",
+        ] {
+            assert!(ui.contains(requis),
+                    "dialogue adresse absent : {requis}");
+        }
+    }
+
+    #[test]
     fn verification_mise_a_jour_demarrage_cablee() {
         // Garde source : le réglage démarrage n'est plus
         // mort, le dossier surveillé est lu au démarrage
@@ -20396,7 +20752,7 @@ mod tests {
     fn peripherique_sortie_audio_nami_cable() {
         // Garde source : ligne périphérique de sortie
         // sous le volume dans l'onglet Audio rapide,
-        // cycle au clic vers le moteur vérifié, liste
+        // liste déroulante vers le moteur vérifié, liste
         // suivie par les événements libmpv, indices
         // égaliseur décalés (préréglage 3, bandes 4+b).
         let main = include_str!("main.rs").replace("\r\n", "\n");
@@ -20406,7 +20762,7 @@ mod tests {
             .replace("\r\n", "\n");
         for requis in [
             "audio_devices::display_label(",
-            "audio_devices::next_device(",
+            "audio_devices::dropdown_entries(",
             "apply_audio_device(",
             "PlayerEvent::AudioDeviceChanged(current)",
             "PlayerEvent::AudioDeviceListChanged(list)",
@@ -20422,6 +20778,16 @@ mod tests {
                 "bandes égaliseur non décalées");
         assert!(!ui.contains("root.panel-set(3 + b,"),
                 "ancien indice de bande restant");
+        for requis in [
+            "audio-device-open",
+            "audio-device-pick",
+            "Périphérique de sortie",
+        ] {
+            assert!(ui.contains(requis),
+                    "liste déroulante absente : {requis}");
+        }
+        assert!(!prod.contains("next_device"),
+                "cycle au clic revenu");
     }
 
     #[test]

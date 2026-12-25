@@ -648,30 +648,31 @@ pub fn display_label(
     }
 }
 
-/// Choix suivant au clic sur la ligne des réglages
-/// rapides : Auto, puis chaque périphérique dans
-/// l'ordre libmpv, puis retour à Auto. Courant inconnu
-/// (débranché) : retour à Auto, jamais un saut aveugle.
-/// Rend (identifiant, libellé).
-pub fn next_device(
+/// Entrées de la liste déroulante façon Nami
+/// (ComboBox « Output device ») : Auto en tête, puis
+/// chaque périphérique dans l'ordre libmpv, coche sur
+/// le courant. Courant inconnu (débranché) : aucune
+/// coche, jamais une fausse sélection, Auto reste
+/// le retour sûr. Rend (identifiant, libellé, coché).
+pub fn dropdown_entries(
     current: Option<&str>,
     devices: &[AudioDevice],
     lang_en: bool,
-) -> (String, String) {
-    let next = match selection_for_current(current, devices) {
-        AudioDeviceSelection::Default => devices.first(),
-        AudioDeviceSelection::Device(index) => devices.get(index + 1),
-        AudioDeviceSelection::Unknown => None,
-    };
-    match next {
-        Some(device) => {
-            (device.name.clone(), device.label().to_string())
-        }
-        None => (
-            AUTO_DEVICE.to_string(),
-            display_label(Some(AUTO_DEVICE), devices, lang_en),
-        ),
+) -> Vec<(String, String, bool)> {
+    let selection = selection_for_current(current, devices);
+    let mut entries = vec![(
+        AUTO_DEVICE.to_string(),
+        display_label(Some(AUTO_DEVICE), devices, lang_en),
+        selection == AudioDeviceSelection::Default,
+    )];
+    for (index, device) in devices.iter().enumerate() {
+        entries.push((
+            device.name.clone(),
+            device.label().to_string(),
+            selection == AudioDeviceSelection::Device(index),
+        ));
     }
+    entries
 }
 
 /// État d'interface partagé : liste et courant relus par
@@ -717,17 +718,27 @@ mod tests_nami {
     }
 
     #[test]
-    fn clic_cycle_auto_peripheriques_auto() {
+    fn liste_deroulante_auto_coche_courant() {
         let d = devices();
-        assert_eq!(next_device(Some("auto"), &d, false).0,
-                   "wasapi/{a}");
-        assert_eq!(next_device(Some("wasapi/{a}"), &d, false).0,
-                   "wasapi/{b}");
-        assert_eq!(next_device(Some("wasapi/{b}"), &d, false).0,
-                   "auto");
-        // Débranché ou liste vide : retour sûr à Auto.
-        assert_eq!(next_device(Some("wasapi/{z}"), &d, false).0,
-                   "auto");
-        assert_eq!(next_device(Some("auto"), &[], false).0, "auto");
+        let entries = dropdown_entries(Some("auto"), &d, false);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[0].0, "auto");
+        assert_eq!(entries[0].1, "Auto (périphérique par défaut)");
+        assert!(entries[0].2);
+        assert!(!entries[1].2 && !entries[2].2);
+        let entries =
+            dropdown_entries(Some("wasapi/{b}"), &d, true);
+        assert!(!entries[0].2 && !entries[1].2);
+        assert!(entries[2].2);
+        assert_eq!(entries[2].1, "wasapi/{b}");
+        // Débranché : aucune coche, Auto en tête.
+        let entries =
+            dropdown_entries(Some("wasapi/{z}"), &d, false);
+        assert!(entries.iter().all(|e| !e.2));
+        assert_eq!(entries[0].0, "auto");
+        // Liste vide : Auto seul, coché.
+        let entries = dropdown_entries(None, &[], false);
+        assert_eq!(entries.len(), 1);
+        assert!(entries[0].2);
     }
 }

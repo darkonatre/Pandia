@@ -3601,6 +3601,30 @@ export component App inherits Window {
     }
     in-out property <bool> drop-hover: false;
     in-out property <bool> url-open: false;
+    // Invite yt-dlp façon Nami : adresse de site de
+    // streaming ouverte sans yt-dlp installé. Texte,
+    // progression et état de téléchargement composés
+    // côté Rust ; la modale ne fait qu'afficher.
+    in-out property <bool> ytdlp-prompt-open: false;
+    property <bool> ytdlp-prompt-shown: false;
+    in-out property <string> ytdlp-prompt-text: "";
+    in-out property <bool> ytdlp-downloading: false;
+    in-out property <float> ytdlp-progress: 0;
+    // Panneau yt-dlp du dialogue d'adresse façon
+    // Nami : visible seulement adresse de streaming
+    // tapée et yt-dlp absent, texte 12, progression,
+    // bouton Télécharger yt-dlp. Composé côté Rust.
+    in-out property <bool> url-ytdlp-visible: false;
+    in-out property <string> url-ytdlp-text: "";
+    in-out property <bool> url-ytdlp-button-visible: true;
+    // Liste déroulante périphérique de sortie façon
+    // Nami (ComboBox Audio) : lignes composées côté
+    // Rust (Auto en tête, coche sur le courant),
+    // panneau menu réutilisé, aucun cycle au clic.
+    in-out property <bool> audio-device-open: false;
+    property <bool> audio-device-shown: false;
+    in-out property <[MenuRow]> audio-device-items: [];
+    in-out property <int> audio-device-selected: -1;
     // Deux sidebars simultanées façon IINA : emplacement
     // Playlist/Chapitres (1) et emplacement famille
     // Réglages (2 rapides, 3 historique, un seul des deux
@@ -4475,9 +4499,27 @@ export component App inherits Window {
     changed url-open => {
         if (root.url-open) {
             root.url-shown = true;
+            root.url-text-changed(
+                root.has-media ? url-input2.text : url-input.text);
             if (root.has-media) { url-input2.focus(); } else { url-input.focus(); }
         } else {
             url-hide-timer.running = true;
+        }
+    }
+    changed ytdlp-prompt-open => {
+        if (root.ytdlp-prompt-open) {
+            root.ytdlp-prompt-shown = true;
+            fs.focus();
+        } else {
+            ytdlp-prompt-hide-timer.running = true;
+        }
+    }
+    changed audio-device-open => {
+        if (root.audio-device-open) {
+            root.audio-device-shown = true;
+            fs.focus();
+        } else {
+            audio-device-hide-timer.running = true;
         }
     }
     changed text-edit-open => {
@@ -4591,6 +4633,16 @@ export component App inherits Window {
         running: false;
         triggered => { self.running = false; if (!root.url-open) { root.url-shown = false; } }
     }
+    ytdlp-prompt-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.ytdlp-prompt-open) { root.ytdlp-prompt-shown = false; } }
+    }
+    audio-device-hide-timer := Timer {
+        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
+        running: false;
+        triggered => { self.running = false; if (!root.audio-device-open) { root.audio-device-shown = false; } }
+    }
     update-banner-hide-timer := Timer {
         interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
         running: false;
@@ -4635,6 +4687,14 @@ export component App inherits Window {
     // côté Rust (shortcuts.rs) ; true = touche consommée.
     callback key-event(string, bool, bool, bool, bool, bool) -> bool;
     callback open-url(string);
+    callback ytdlp-prompt-download();
+    callback ytdlp-prompt-cancel();
+    callback url-text-changed(string);
+    callback url-ytdlp-download();
+    callback open-url-append(string);
+    callback audio-device-pick(int);
+    callback audio-device-hover(int);
+    callback audio-device-close();
     callback panel-item(int, int);
     // Pas à pas −/+ d'une ligne de panneau (égaliseur) :
     // panneau, ligne, sens (-1/+1).
@@ -4814,6 +4874,43 @@ export component App inherits Window {
                 // panneau recréerait les lignes sous le
                 // pointeur et coincerait le geste. Échap
                 // ci-dessus reste la sortie.
+                return accept;
+            }
+            if (root.audio-device-open) {
+                // Liste déroulante périphérique : Échap
+                // ferme sans changer, flèches parcourent,
+                // Entrée choisit, aucun raccourci lecteur
+                // ne traverse pendant le choix.
+                if (event.text == Key.Escape) {
+                    root.audio-device-close();
+                } else if (event.text == Key.DownArrow) {
+                    root.audio-device-selected = min(
+                        root.audio-device-items.length - 1,
+                        root.audio-device-selected + 1);
+                } else if (event.text == Key.UpArrow) {
+                    root.audio-device-selected = max(
+                        0, root.audio-device-selected - 1);
+                } else if (event.text == Key.Return
+                        && root.audio-device-selected >= 0) {
+                    root.audio-device-pick(
+                        root.audio-device-selected);
+                }
+                return accept;
+            }
+            if (root.ytdlp-prompt-open) {
+                // Modale yt-dlp : Entrée = Télécharger
+                // (bouton par défaut façon Nami), Échap =
+                // Annuler, aucun raccourci lecteur ne
+                // traverse. Pendant le téléchargement,
+                // les deux sont coupés : pas d'annulation
+                // orpheline, l'échec rouvre le choix.
+                if (!root.ytdlp-downloading
+                        && event.text == Key.Escape) {
+                    root.ytdlp-prompt-cancel();
+                } else if (!root.ytdlp-downloading
+                        && event.text == Key.Return) {
+                    root.ytdlp-prompt-download();
+                }
                 return accept;
             }
             if (root.text-edit-open || root.url-open) {
@@ -5163,8 +5260,19 @@ export component App inherits Window {
                     Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 18px; font-weight: 600; color: Palette.text; } }
                 HorizontalLayout { alignment: center;
                     Rectangle {
-                        width: 420px; height: 36px; border-radius: 8px;
+                        width: min(520px, root.width - 32px); height: 36px; border-radius: 8px;
                         background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
+                        Text {
+                            accessible-role: none;
+                            visible: url-input.text == "";
+                            x: 10px; width: parent.width - 20px;
+                            text: root.lang-en
+                                ? "https://…  (media file, stream, or a YouTube-style page)"
+                                : "https://…  (fichier média, flux ou page type YouTube)";
+                            font-size: 14px; color: Palette.veil-40;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                         url-input := TextInput {
                             accessible-role: text-input;
                             accessible-label: root.lang-en ? "URL" : "Adresse";
@@ -5173,7 +5281,69 @@ export component App inherits Window {
                             enabled: !root.has-media && root.url-open;
                             x: 10px; width: parent.width - 20px;
                             font-size: 14px; color: Palette.text; vertical-alignment: center;
+                            edited => { root.url-text-changed(self.text); }
                             accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); }
+                        }
+                    }
+                }
+                if root.url-ytdlp-visible: HorizontalLayout { alignment: center;
+                    VerticalLayout {
+                        width: min(520px, root.width - 32px);
+                        spacing: 6px;
+                        Text {
+                            accessible-role: text;
+                            accessible-label: root.url-ytdlp-text;
+                            accessible-live-region: polite;
+                            text: root.url-ytdlp-text;
+                            font-size: 12px; opacity: 0.85;
+                            color: Palette.text-soft;
+                            wrap: word-wrap;
+                        }
+                        if root.ytdlp-downloading: Rectangle {
+                            height: 4px; border-radius: 2px;
+                            background: Palette.veil-20;
+                            Rectangle {
+                                x: 0; y: 0; height: parent.height;
+                                width: parent.width
+                                    * max(0, min(1, root.ytdlp-progress));
+                                border-radius: 2px;
+                                background: Palette.accent;
+                            }
+                        }
+                        if root.url-ytdlp-button-visible: Rectangle {
+                            width: 160px; height: 32px;
+                            border-radius: 8px;
+                            background: Palette.veil-08;
+                            opacity: root.ytdlp-downloading ? 0.4 : 1;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en
+                                    ? "Download yt-dlp"
+                                    : "Télécharger yt-dlp";
+                                color: Palette.text; font-size: 14px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en
+                                    ? "Download yt-dlp"
+                                    : "Télécharger yt-dlp";
+                                accessible-enabled: root.url-open
+                                    && root.url-ytdlp-visible
+                                    && !root.ytdlp-downloading;
+                                accessible-action-default => {
+                                    if (root.url-open
+                                            && root.url-ytdlp-visible
+                                            && !root.ytdlp-downloading) {
+                                        self.clicked();
+                                    }
+                                }
+                                enabled: root.url-open
+                                    && root.url-ytdlp-visible
+                                    && !root.ytdlp-downloading;
+                                clicked => { root.url-ytdlp-download(); }
+                            }
                         }
                     }
                 }
@@ -5187,6 +5357,15 @@ export component App inherits Window {
                             accessible-enabled: !root.has-media && root.url-open;
                             accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
                             enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
+                    Rectangle { width: 150px; height: 32px; border-radius: 8px; background: Palette.veil-08;
+                        Text { accessible-role: none; text: root.lang-en ? "Add to playlist" : "Ajouter à la liste"; color: Palette.text; font-size: 14px;
+                               horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en ? "Add to playlist" : "Ajouter à la liste";
+                            accessible-enabled: !root.has-media && root.url-open;
+                            accessible-action-default => { if (!root.has-media && root.url-open) { self.clicked(); } }
+                            enabled: !root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url-append(url-input.text); fs.focus(); } } }
                     Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
                         Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 14px; font-weight: 600;
                                horizontal-alignment: center; vertical-alignment: center; }
@@ -7982,6 +8161,37 @@ export component App inherits Window {
         activity => { root.pointer-activity(); }
     }
 
+    // Fond de la liste déroulante périphérique : clic
+    // extérieur = fermer sans changer, jamais pause.
+    TouchArea {
+        visible: root.audio-device-shown;
+        enabled: root.audio-device-open;
+        clicked => { root.audio-device-close(); }
+    }
+    MenuPanel {
+        x: root.settings-panel-x + 16px;
+        y: root.sidebar-top-y + 110px;
+        width: max(220px, root.settings-display-w - 32px);
+        panel-max-height: max(120px,
+            min(340px, parent.height - self.y - 16px));
+        title: root.lang-en
+            ? "Output device" : "Périphérique de sortie";
+        items: root.audio-device-items;
+        selected: root.audio-device-selected;
+        open: root.audio-device-open;
+        shown: root.audio-device-shown;
+        expanded-index: -1;
+        separator-count: 0;
+        selected-separators-before: 0;
+        animate-position: false;
+        compact: root.compact-interface;
+        controls-dur: root.controls-dur;
+        hovered(i) => { root.audio-device-hover(i); }
+        clicked-item(i) => { root.audio-device-pick(i); }
+        scrolled(offset) => { }
+        activity => { root.pointer-activity(); }
+    }
+
     Rectangle {
         visible: root.url-shown && root.has-media;
         accessible-role: groupbox;
@@ -7993,7 +8203,18 @@ export component App inherits Window {
         VerticalLayout { alignment: center; spacing: 12px;
             HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Open a URL" : "Ouvrir une adresse"; font-size: 18px; font-weight: 600; color: Palette.text; } }
             HorizontalLayout { alignment: center;
-                Rectangle { width: 420px; height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
+                Rectangle { width: min(520px, root.width - 32px); height: 36px; border-radius: 8px; background: Palette.veil-08; border-width: 1px; border-color: Palette.focus;
+                        Text {
+                            accessible-role: none;
+                            visible: url-input2.text == "";
+                            x: 10px; width: parent.width - 20px;
+                            text: root.lang-en
+                                ? "https://…  (media file, stream, or a YouTube-style page)"
+                                : "https://…  (fichier média, flux ou page type YouTube)";
+                            font-size: 14px; color: Palette.veil-40;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
                     url-input2 := TextInput {
                         accessible-role: text-input;
                         accessible-label: root.lang-en ? "URL" : "Adresse";
@@ -8008,7 +8229,69 @@ export component App inherits Window {
                             }
                             return reject;
                         }
+                        edited => { root.url-text-changed(self.text); }
                         accepted => { root.url-open = false; root.open-url(self.text); fs.focus(); } } } }
+                if root.url-ytdlp-visible: HorizontalLayout { alignment: center;
+                    VerticalLayout {
+                        width: min(520px, root.width - 32px);
+                        spacing: 6px;
+                        Text {
+                            accessible-role: text;
+                            accessible-label: root.url-ytdlp-text;
+                            accessible-live-region: polite;
+                            text: root.url-ytdlp-text;
+                            font-size: 12px; opacity: 0.85;
+                            color: Palette.text-soft;
+                            wrap: word-wrap;
+                        }
+                        if root.ytdlp-downloading: Rectangle {
+                            height: 4px; border-radius: 2px;
+                            background: Palette.veil-20;
+                            Rectangle {
+                                x: 0; y: 0; height: parent.height;
+                                width: parent.width
+                                    * max(0, min(1, root.ytdlp-progress));
+                                border-radius: 2px;
+                                background: Palette.accent;
+                            }
+                        }
+                        if root.url-ytdlp-button-visible: Rectangle {
+                            width: 160px; height: 32px;
+                            border-radius: 8px;
+                            background: Palette.veil-08;
+                            opacity: root.ytdlp-downloading ? 0.4 : 1;
+                            Text {
+                                accessible-role: none;
+                                text: root.lang-en
+                                    ? "Download yt-dlp"
+                                    : "Télécharger yt-dlp";
+                                color: Palette.text; font-size: 14px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                accessible-role: button;
+                                accessible-label: root.lang-en
+                                    ? "Download yt-dlp"
+                                    : "Télécharger yt-dlp";
+                                accessible-enabled: root.url-open
+                                    && root.url-ytdlp-visible
+                                    && !root.ytdlp-downloading;
+                                accessible-action-default => {
+                                    if (root.url-open
+                                            && root.url-ytdlp-visible
+                                            && !root.ytdlp-downloading) {
+                                        self.clicked();
+                                    }
+                                }
+                                enabled: root.url-open
+                                    && root.url-ytdlp-visible
+                                    && !root.ytdlp-downloading;
+                                clicked => { root.url-ytdlp-download(); }
+                            }
+                        }
+                    }
+                }
             HorizontalLayout { alignment: center; spacing: 10px;
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.veil-08;
                     Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
@@ -8018,6 +8301,15 @@ export component App inherits Window {
                         accessible-enabled: root.has-media && root.url-open;
                         accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
                         enabled: root.has-media && root.url-open; clicked => { root.url-open = false; fs.focus(); } } }
+                Rectangle { width: 150px; height: 32px; border-radius: 8px; background: Palette.veil-08;
+                    Text { accessible-role: none; text: root.lang-en ? "Add to playlist" : "Ajouter à la liste"; color: Palette.text; font-size: 14px;
+                           horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea {
+                        accessible-role: button;
+                        accessible-label: root.lang-en ? "Add to playlist" : "Ajouter à la liste";
+                        accessible-enabled: root.has-media && root.url-open;
+                        accessible-action-default => { if (root.has-media && root.url-open) { self.clicked(); } }
+                        enabled: root.has-media && root.url-open; clicked => { root.url-open = false; root.open-url-append(url-input2.text); fs.focus(); } } }
                 Rectangle { width: 110px; height: 32px; border-radius: 8px; background: Palette.accent-fill;
                     Text { accessible-role: none; text: root.lang-en ? "Open" : "Ouvrir"; color: Palette.on-accent; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
                     TouchArea {
@@ -8097,6 +8389,141 @@ export component App inherits Window {
                         enabled: root.text-edit-open; clicked => { root.text-edit-open = false; root.text-edit-accepted(edit-input.text); if (!root.text-edit-open) { fs.focus(); } } } } }
         }
     }
+    }
+    // Invite yt-dlp façon Nami (ContentDialog sombre :
+    // titre, texte, progression marge haute 12, boutons
+    // Télécharger par défaut / Annuler), couleurs
+    // monochromes Pandia, français, Segoe UI Variable.
+    // Fond bloquant coupé dès la fermeture, fondu de
+    // sortie sans clic avalé, comme les autres modales.
+    Rectangle {
+        visible: root.ytdlp-prompt-shown;
+        accessible-role: groupbox;
+        accessible-label: root.lang-en
+            ? "yt-dlp is required" : "yt-dlp est requis";
+        accessible-description: root.ytdlp-prompt-text;
+        opacity: root.ytdlp-prompt-open ? 1 : 0;
+        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
+        background: Palette.surface-a90;
+        TouchArea { enabled: root.ytdlp-prompt-open; }
+        Rectangle {
+            width: min(440px, parent.width - 32px);
+            height: ytdlp-card-layout.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: 8px;
+            background: Palette.surface-2;
+            border-width: 1px;
+            border-color: Palette.glass-border;
+            ytdlp-card-layout := VerticalLayout {
+                padding: 24px; spacing: 12px;
+                Text {
+                    accessible-role: none;
+                    text: root.lang-en
+                        ? "yt-dlp is required"
+                        : "yt-dlp est requis";
+                    font-size: 18px; font-weight: 600;
+                    color: Palette.text;
+                }
+                Text {
+                    accessible-role: text;
+                    accessible-label: root.ytdlp-prompt-text;
+                    accessible-live-region: polite;
+                    text: root.ytdlp-prompt-text;
+                    font-size: 14px; color: Palette.text-soft;
+                    wrap: word-wrap;
+                }
+                if root.ytdlp-downloading: VerticalLayout {
+                    spacing: 6px;
+                    Rectangle {
+                        height: 4px; border-radius: 2px;
+                        background: Palette.veil-20;
+                        Rectangle {
+                            x: 0; y: 0; height: parent.height;
+                            width: parent.width
+                                * max(0, min(1, root.ytdlp-progress));
+                            border-radius: 2px;
+                            background: Palette.accent;
+                        }
+                    }
+                    Text {
+                        accessible-role: text;
+                        accessible-label: root.lang-en
+                            ? "Downloading yt-dlp"
+                            : "Téléchargement de yt-dlp";
+                        accessible-value: "\{round(root.ytdlp-progress * 100)} %";
+                        text: "\{round(root.ytdlp-progress * 100)} %";
+                        font-size: 12px;
+                        color: Palette.text-secondary;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end; spacing: 10px;
+                    Rectangle {
+                        width: 110px; height: 32px;
+                        border-radius: 8px;
+                        background: Palette.veil-08;
+                        opacity: root.ytdlp-downloading ? 0.4 : 1;
+                        Text {
+                            accessible-role: none;
+                            text: root.lang-en ? "Cancel" : "Annuler";
+                            color: Palette.text; font-size: 14px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Cancel" : "Annuler";
+                            accessible-enabled: root.ytdlp-prompt-open
+                                && !root.ytdlp-downloading;
+                            accessible-action-default => {
+                                if (root.ytdlp-prompt-open
+                                        && !root.ytdlp-downloading) {
+                                    self.clicked();
+                                }
+                            }
+                            enabled: root.ytdlp-prompt-open
+                                && !root.ytdlp-downloading;
+                            clicked => { root.ytdlp-prompt-cancel(); }
+                        }
+                    }
+                    Rectangle {
+                        width: 160px; height: 32px;
+                        border-radius: 8px;
+                        background: Palette.accent-fill;
+                        opacity: root.ytdlp-downloading ? 0.4 : 1;
+                        Text {
+                            accessible-role: none;
+                            text: root.lang-en
+                                ? "Download yt-dlp"
+                                : "Télécharger yt-dlp";
+                            color: Palette.on-accent;
+                            font-size: 14px; font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            accessible-role: button;
+                            accessible-label: root.lang-en
+                                ? "Download yt-dlp"
+                                : "Télécharger yt-dlp";
+                            accessible-enabled: root.ytdlp-prompt-open
+                                && !root.ytdlp-downloading;
+                            accessible-action-default => {
+                                if (root.ytdlp-prompt-open
+                                        && !root.ytdlp-downloading) {
+                                    self.clicked();
+                                }
+                            }
+                            enabled: root.ytdlp-prompt-open
+                                && !root.ytdlp-downloading;
+                            clicked => { root.ytdlp-prompt-download(); }
+                        }
+                    }
+                }
+            }
+        }
     }
     // Notice au-dessus des modales : l'OSD normal est sous
     // les modales, un refus de

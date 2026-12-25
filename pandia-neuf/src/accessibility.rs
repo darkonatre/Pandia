@@ -49,7 +49,6 @@ mod tests {
             "visible: root.menu-bar-shown;",
             "visible: root.url-shown && !root.has-media;",
             "visible: root.url-shown && root.has-media;",
-            "visible: root.delete-shown;",
         ] {
             assert!(ui.contains(needle), "visibilité retardée absente : {needle}");
         }
@@ -94,7 +93,6 @@ mod tests {
             "root.music-list-set-height(root.music-list-h + 10)",
             // Modales : champs nommés, boutons.
             "accessible-role: text-input;",
-            "\"Move this file to the trash?\"",
             "\"Search the inspector\"",
         ] {
             assert!(ui.contains(needle), "annotation absente : {needle}");
@@ -176,7 +174,7 @@ mod tests {
     }
     #[test]
     fn surfaces_visibles_principales_anglaises() {
-        // Modales URL/édition/corbeille, pied playlist,
+        // Modales URL/édition, pied playlist,
         // filtre Journal : visible = même langue que
         // Narrator, jamais français en dur.
         let ui = ui();
@@ -185,8 +183,6 @@ mod tests {
             "text: root.lang-en ? \"Cancel\" : \"Annuler\";",
             "text: root.lang-en ? \"Open\" : \"Ouvrir\";",
             "text: root.lang-en ? \"Confirm\" : \"Valider\";",
-            "text: root.lang-en ? \"Move this file to the trash?\"",
-            "text: root.lang-en ? \"Move to trash\" : \"Mettre à la corbeille\";",
             "text: root.lang-en ? \"Info\" : \"Infos\";",
         ] {
             assert!(ui.contains(needle), "surface visible non traduite : {needle}");

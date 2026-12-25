@@ -1801,7 +1801,7 @@ impl QuickTab {
                 "gamma",
                 "hue",
             ],
-            QuickTab::Audio => &["audio_delay", "equalizer"],
+            QuickTab::Audio => &["audio_delay", "audio_device", "equalizer"],
             QuickTab::Subtitles => &["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"],
         }
     }
@@ -5205,7 +5205,7 @@ mod tests {
             ["aspect_ratio", "flip_horizontal",
              "flip_vertical", "rotation"]);
         assert!(QuickTab::Video.field_ids().contains(&"brightness"));
-        assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay", "equalizer"]);
+        assert_eq!(QuickTab::Audio.field_ids(), ["audio_delay", "audio_device", "equalizer"]);
         assert_eq!(QuickTab::Subtitles.field_ids(), ["sub_delay", "sub_scale", "sub_pos", "secondary_sub_pos"]);
     }
 

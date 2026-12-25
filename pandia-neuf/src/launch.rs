@@ -1125,14 +1125,13 @@ pub fn dedup_key(item: &str) -> String {
 /// non modales (Inspecteur, Journal, Réglages, Historique).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ModalState {
-    pub delete: bool,
     pub text_edit: bool,
     pub url: bool,
 }
 
 impl ModalState {
     pub fn blocks_drop(&self) -> bool {
-        self.delete || self.text_edit || self.url
+        self.text_edit || self.url
     }
 }
 
@@ -1933,7 +1932,6 @@ mod tests {
     fn depot_bloque_sous_modale() {
         assert!(!ModalState::default().blocks_drop());
         for state in [
-            ModalState { delete: true, ..Default::default() },
             ModalState { text_edit: true, ..Default::default() },
             ModalState { url: true, ..Default::default() },
         ] {

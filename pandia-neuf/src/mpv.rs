@@ -632,7 +632,21 @@ unsafe impl Send for Mpv {}
 
 impl Mpv {
     pub fn new() -> Result<Self, String> {
-        Self::new_with_overrides(&[])
+        // Vidéo en ligne façon Nami : hook yt-dlp actif
+        // seulement si notre copie vérifiée est installée,
+        // pointé sur elle seule (jamais le PATH système).
+        // Absente : `ytdl=no` des options de base, aucun
+        // exécutable externe lancé.
+        if crate::ytdlp::is_installed() {
+            let script_opts = crate::ytdlp::script_opts_value(
+                &crate::ytdlp::exe_path());
+            Self::new_with_overrides(&[
+                ("ytdl", "yes"),
+                ("script-opts", &script_opts),
+            ])
+        } else {
+            Self::new_with_overrides(&[])
+        }
     }
 
     /// Comme `new`, avec des options remplacées avant
@@ -1194,7 +1208,9 @@ mod tests {
         assert!(OPTIONS.contains(&("hwdec", "auto-safe")));
         assert!(OPTIONS.contains(&("profile", "gpu-hq")));
         assert!(OPTIONS.iter().any(|(n, _)| *n == "demuxer-max-bytes"));
-        // Aucun script/plugin mpv (sécurité plan tour 4).
+        // Aucun script/plugin mpv par défaut ; le hook
+        // yt-dlp ne s'active qu'avec notre copie vérifiée
+        // installée (surcharge dans `Mpv::new`).
         assert!(OPTIONS.contains(&("ytdl", "no")));
     }
     #[test]

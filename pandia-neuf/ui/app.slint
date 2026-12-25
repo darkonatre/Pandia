@@ -2302,7 +2302,7 @@ component SidebarPanel inherits Rectangle {
                     // quand la sidebar le permet. Même
                     // pose que les anciennes lignes
                     // horizontales (indices de rappel
-                    // 3+bande, glisser direct sans
+                    // 4+bande, glisser direct sans
                     // republication, Échap restaure,
                     // molette un pas par cran, Narrator
                     // slider, clavier après focus) ;
@@ -2371,7 +2371,7 @@ component SidebarPanel inherits Rectangle {
                                 ? 1px : 0px;
                             border-color: Palette.focus;
                             property <bool> eq-dragging:
-                                root.slider-drag-index == 3 + b
+                                root.slider-drag-index == 4 + b
                                 && !root.slider-drag-cancelled;
                             property <float> eq-value:
                                 self.eq-dragging
@@ -2401,7 +2401,7 @@ component SidebarPanel inherits Rectangle {
                                     if (!root.open
                                             || !item.enabled
                                             || root.slider-edit-index
-                                                == 3 + b) {
+                                                == 4 + b) {
                                         return reject;
                                     }
                                     root.eq-focus-index = b;
@@ -2409,7 +2409,7 @@ component SidebarPanel inherits Rectangle {
                                             == Key.UpArrow
                                             || event.text
                                                 == Key.RightArrow) {
-                                        root.panel-step(3 + b, 1);
+                                        root.panel-step(4 + b, 1);
                                         self.focus();
                                         return accept;
                                     }
@@ -2417,12 +2417,12 @@ component SidebarPanel inherits Rectangle {
                                             == Key.DownArrow
                                             || event.text
                                                 == Key.LeftArrow) {
-                                        root.panel-step(3 + b, -1);
+                                        root.panel-step(4 + b, -1);
                                         self.focus();
                                         return accept;
                                     }
                                     if (event.text == Key.PageUp) {
-                                        root.panel-set(3 + b,
+                                        root.panel-set(4 + b,
                                             min(12,
                                                 eq-col.eq-value + 3),
                                             true);
@@ -2431,7 +2431,7 @@ component SidebarPanel inherits Rectangle {
                                     }
                                     if (event.text
                                             == Key.PageDown) {
-                                        root.panel-set(3 + b,
+                                        root.panel-set(4 + b,
                                             max(-12,
                                                 eq-col.eq-value - 3),
                                             true);
@@ -2439,13 +2439,13 @@ component SidebarPanel inherits Rectangle {
                                         return accept;
                                     }
                                     if (event.text == Key.Home) {
-                                        root.panel-set(3 + b,
+                                        root.panel-set(4 + b,
                                             -12, true);
                                         self.focus();
                                         return accept;
                                     }
                                     if (event.text == Key.End) {
-                                        root.panel-set(3 + b,
+                                        root.panel-set(4 + b,
                                             12, true);
                                         self.focus();
                                         return accept;
@@ -2471,12 +2471,12 @@ component SidebarPanel inherits Rectangle {
                                     border-width: 1px;
                                     border-color:
                                         root.slider-edit-index
-                                            == 3 + b
+                                            == 4 + b
                                         || eq-col.eq-hover
                                         ? Palette.focus
                                         : Palette.veil-18;
                                     if root.slider-edit-index
-                                            != 3 + b: Text {
+                                            != 4 + b: Text {
                                         accessible-role: none;
                                         x: 1px;
                                         width: parent.width - 2px;
@@ -2499,7 +2499,7 @@ component SidebarPanel inherits Rectangle {
                                         overflow: elide;
                                     }
                                     if root.slider-edit-index
-                                            != 3 + b:
+                                            != 4 + b:
                                     TouchArea {
                                         accessible-role: button;
                                         accessible-label:
@@ -2524,7 +2524,7 @@ component SidebarPanel inherits Rectangle {
                                                 root.slider-edit-text
                                                     = item.eq-values[b];
                                                 root.slider-edit-index
-                                                    = 3 + b;
+                                                    = 4 + b;
                                             }
                                         }
                                         enabled: root.open
@@ -2539,11 +2539,11 @@ component SidebarPanel inherits Rectangle {
                                             root.slider-edit-text
                                                 = item.eq-values[b];
                                             root.slider-edit-index
-                                                = 3 + b;
+                                                = 4 + b;
                                         }
                                     }
                                     if root.slider-edit-index
-                                            == 3 + b: TextInput {
+                                            == 4 + b: TextInput {
                                         accessible-role: text-input;
                                         accessible-label:
                                             (root.lang-en
@@ -2581,13 +2581,13 @@ component SidebarPanel inherits Rectangle {
                                         }
                                         accepted => {
                                             root.commit-slider-edit(
-                                                3 + b, self.text);
+                                                4 + b, self.text);
                                             root.focus-player();
                                         }
                                         changed has-focus => {
                                             if (!self.has-focus) {
                                                 root.commit-slider-edit(
-                                                    3 + b, self.text);
+                                                    4 + b, self.text);
                                             }
                                         }
                                         key-pressed(event) => {
@@ -2687,26 +2687,26 @@ component SidebarPanel inherits Rectangle {
                                     accessible-action-default => {
                                         if (root.open
                                                 && item.enabled) {
-                                            root.panel-step(3 + b, 1);
+                                            root.panel-step(4 + b, 1);
                                         }
                                     }
                                     accessible-action-increment => {
                                         if (root.open
                                                 && item.enabled) {
-                                            root.panel-step(3 + b, 1);
+                                            root.panel-step(4 + b, 1);
                                         }
                                     }
                                     accessible-action-decrement => {
                                         if (root.open
                                                 && item.enabled) {
-                                            root.panel-step(3 + b, -1);
+                                            root.panel-step(4 + b, -1);
                                         }
                                     }
                                     accessible-action-set-value(value) => {
                                         if (root.open
                                                 && item.enabled
                                                 && value.is-float()) {
-                                            root.panel-set(3 + b,
+                                            root.panel-set(4 + b,
                                                 max(-12, min(12,
                                                     value.to-float())),
                                                 true);
@@ -2732,7 +2732,7 @@ component SidebarPanel inherits Rectangle {
                                                     == PointerEventButton.left) {
                                             root.pointer-activity();
                                             root.slider-drag-index
-                                                = 3 + b;
+                                                = 4 + b;
                                             root.slider-drag-cancelled
                                                 = false;
                                             root.slider-drag-start
@@ -2744,7 +2744,7 @@ component SidebarPanel inherits Rectangle {
                                                         - 5px)
                                                         / (self.height
                                                             - 10px));
-                                            root.panel-set(3 + b,
+                                            root.panel-set(4 + b,
                                                 root.slider-drag-value,
                                                 false);
                                         } else if ((event.kind
@@ -2752,7 +2752,7 @@ component SidebarPanel inherits Rectangle {
                                                 || event.kind
                                                     == PointerEventKind.cancel)
                                                 && root.slider-drag-index
-                                                    == 3 + b) {
+                                                    == 4 + b) {
                                             let cancelled
                                                 = root.slider-drag-cancelled;
                                             let v
@@ -2762,7 +2762,7 @@ component SidebarPanel inherits Rectangle {
                                             root.slider-drag-cancelled
                                                 = false;
                                             if (!cancelled) {
-                                                root.panel-set(3 + b,
+                                                root.panel-set(4 + b,
                                                     v, true);
                                             }
                                         }
@@ -2770,7 +2770,7 @@ component SidebarPanel inherits Rectangle {
                                     moved => {
                                         if (self.pressed
                                                 && root.slider-drag-index
-                                                    == 3 + b
+                                                    == 4 + b
                                                 && !root.slider-drag-cancelled) {
                                             root.pointer-activity();
                                             let v = root.slider-at(
@@ -2782,7 +2782,7 @@ component SidebarPanel inherits Rectangle {
                                             if (v != root.slider-drag-value) {
                                                 root.slider-drag-value
                                                     = v;
-                                                root.panel-set(3 + b,
+                                                root.panel-set(4 + b,
                                                     v, false);
                                             }
                                         }
@@ -2793,7 +2793,7 @@ component SidebarPanel inherits Rectangle {
                                                 && event.delta-y
                                                     != 0) {
                                             root.pointer-activity();
-                                            root.panel-step(3 + b,
+                                            root.panel-step(4 + b,
                                                 event.delta-y > 0
                                                     ? 1 : -1);
                                             return accept;
@@ -3376,7 +3376,7 @@ export component App inherits Window {
     in-out property <int> screenshot-focus: -1;
     property <bool> screenshot-actions-shown:
         root.screenshot-actions-open && root.has-media
-        && root.notice != "" && !root.delete-open
+        && root.notice != ""
         && !root.text-edit-open && !root.url-open;
     changed screenshot-actions-open => {
         if (!root.screenshot-actions-open) {
@@ -3936,16 +3936,6 @@ export component App inherits Window {
     in-out property <bool> text-edit-open: false;
     in-out property <string> text-edit-label: "";
     in-out property <string> text-edit-value: "";
-    // Confirmation corbeille (Fichier > Supprimer…) : le
-    // message nomme le fichier, Annuler ne touche à rien.
-    // Focus clavier initial sur Annuler (sûr) : Entrée ou
-    // Espace immédiats annulent ; Tab/Maj+Tab et flèches
-    // gauche/droite basculent, anneau accent monochrome sur le
-    // bouton focalisé, Échap annule toujours. État et
-    // logique dans trash.rs (DeleteConfirm), affichés ici.
-    in-out property <bool> delete-open: false;
-    in-out property <string> delete-message: "";
-    in-out property <bool> delete-focus-trash: false;
     // Fenêtre Inspecteur séparée façon IINA (inspector.rs,
     // cahier §10) : simple miroir d'ouverture pour la
     // coche du menu Fenêtre. Non modale : elle ne bloque
@@ -3999,7 +3989,6 @@ export component App inherits Window {
         + (root.update-banner-wanted && root.has-media
             ? 104px * root.k : 0px);
     property <bool> url-shown: false;
-    property <bool> delete-shown: false;
     // Bandeau mise à jour en lecture : même composant
     // que sans média, en surimpression sous titre/menus
     // (musique/mini : en haut du carré), OSD décalée
@@ -4008,7 +3997,7 @@ export component App inherits Window {
     UpdateBanner {
         visible: root.update-banner-shown && root.has-media;
         opacity: root.update-banner-visible && root.has-media
-            && !root.delete-open && !root.text-edit-open
+            && !root.text-edit-open
             && !root.url-open ? 1 : 0;
         animate opacity { duration: root.fade-dur; easing: ease-in-out; }
         width: min(parent.width - 32px * root.k, 560px * root.k);
@@ -4025,7 +4014,7 @@ export component App inherits Window {
         lang-en: root.lang-en;
         focused-index: root.update-banner-focus;
         enabled: root.update-banner-visible && root.has-media
-            && !root.delete-open && !root.text-edit-open
+            && !root.text-edit-open
             && !root.url-open;
         k: root.k; controls-dur: root.controls-dur; hover-dur: root.hover-dur;
         action(a) => { root.update-banner-action(a); }
@@ -4181,7 +4170,7 @@ export component App inherits Window {
     public pure function osc-focus-available(i: int) -> bool {
         return root.has-media && !root.menu-open
             && !root.any-panel-open && !root.url-open
-            && !root.text-edit-open && !root.delete-open
+            && !root.text-edit-open
             && !root.update-banner-visible
             && !root.screenshot-actions-shown
             && (i == 0 || i == 1 || i == 2
@@ -4503,17 +4492,6 @@ export component App inherits Window {
             text-edit-hide-timer.running = true;
         }
     }
-    // Confirmation corbeille rouverte : focus revenu sur
-    // Annuler, jamais celui laissé par la fois précédente
-    // (main.rs remet aussi son état pur à zéro).
-    changed delete-open => {
-        if (root.delete-open) {
-            root.delete-shown = true;
-            root.delete-focus-trash = false;
-        } else {
-            delete-hide-timer.running = true;
-        }
-    }
     playlist-side-timer := Timer {
         interval: 1ms; running: false;
         triggered => {
@@ -4612,11 +4590,6 @@ export component App inherits Window {
         interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
         running: false;
         triggered => { self.running = false; if (!root.url-open) { root.url-shown = false; } }
-    }
-    delete-hide-timer := Timer {
-        interval: root.controls-dur > 0ms ? root.controls-dur : 1ms;
-        running: false;
-        triggered => { self.running = false; if (!root.delete-open) { root.delete-shown = false; } }
     }
     update-banner-hide-timer := Timer {
         interval: root.fade-dur > 0ms ? root.fade-dur : 1ms;
@@ -4758,11 +4731,6 @@ export component App inherits Window {
     callback music-list-set-height(float);
     callback text-edit-accepted(string);
     callback text-edit-cancelled();
-    callback delete-confirmed();
-    callback delete-cancelled();
-    // Touche normalisée + Maj + Ctrl/Alt/Meta -> 0 rester
-    // ouvert (focus mis à jour), 1 annuler, 2 confirmer.
-    callback delete-key(string, bool, bool) -> int;
     callback video-click();
     callback video-double-click();
     callback video-scroll(float, bool);
@@ -4846,34 +4814,6 @@ export component App inherits Window {
                 // panneau recréerait les lignes sous le
                 // pointeur et coincerait le geste. Échap
                 // ci-dessus reste la sortie.
-                return accept;
-            }
-            if (root.delete-open) {
-                // Modale destructive : la logique vit dans
-                // trash.rs (DeleteConfirm). Focus initial
-                // Annuler, donc Entrée/Espace immédiats
-                // annulent ; Tab/Maj+Tab et gauche/droite
-                // basculent ; Échap annule toujours ; toute
-                // autre touche est avalée.
-                let name = event.text == Key.Escape ? "Escape"
-                    : event.text == Key.Tab || event.text == Key.Backtab ? "Tab"
-                    : event.text == Key.LeftArrow ? "Left"
-                    : event.text == Key.RightArrow ? "Right"
-                    : event.text == Key.Return ? "Return"
-                    : event.text;
-                let outcome = root.delete-key(name,
-                    event.modifiers.shift,
-                    event.modifiers.control || event.modifiers.alt
-                        || event.modifiers.meta);
-                if (outcome == 1) {
-                    root.delete-open = false;
-                    root.delete-cancelled();
-                    fs.focus();
-                } else if (outcome == 2) {
-                    root.delete-open = false;
-                    root.delete-confirmed();
-                    fs.focus();
-                }
                 return accept;
             }
             if (root.text-edit-open || root.url-open) {
@@ -7143,8 +7083,8 @@ export component App inherits Window {
         accessible-role: text;
         accessible-label: root.notice;
         accessible-live-region: polite;
-        opacity: root.has-media && root.notice != "" && !(root.delete-open
-            || root.text-edit-open || root.url-open) ? 1 : 0;
+        opacity: root.has-media && root.notice != "" && !(root.text-edit-open
+            || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         // Dockée haute : sous la barre permanente, pas sur
@@ -8158,59 +8098,6 @@ export component App inherits Window {
         }
     }
     }
-    // Confirmation corbeille : au-dessus de tout, fond
-    // bloquant, fondu 200 ms comme les autres modales
-    // (coupé = instantané par le réglage Animations).
-    Rectangle {
-        visible: root.delete-shown;
-        accessible-role: groupbox;
-        accessible-label: root.lang-en
-            ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?";
-        accessible-description: root.delete-message;
-        opacity: root.delete-open ? 1 : 0;
-        animate opacity { duration: root.controls-dur; easing: ease-in-out; }
-        background: Palette.surface-a90;
-        TouchArea { enabled: root.delete-open; }
-        VerticalLayout { x: 0px; y: 0px; width: parent.width; height: parent.height; alignment: center; spacing: 12px;
-            HorizontalLayout { alignment: center; Text { accessible-role: none; text: root.lang-en ? "Move this file to the trash?" : "Mettre ce fichier à la corbeille ?"; font-size: 18px; font-weight: 600; color: Palette.text; } }
-            HorizontalLayout { alignment: center;
-                Text { accessible-role: none; text: root.delete-message; width: min(520px, parent.width - 48px); font-size: 14px; color: Palette.text-bright; horizontal-alignment: center; wrap: word-wrap; } }
-            HorizontalLayout { alignment: center; spacing: 10px;
-                // Anneau de focus extérieur accent monochrome (3 px
-                // autour du bouton, visible aussi sur le
-                // bouton bleu) ; clic inchangé sur les deux.
-                Rectangle { width: 130px; height: 32px;
-                    Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
-                        border-radius: 11px; border-width: 2px; border-color: Palette.focus; background: transparent;
-                        opacity: root.delete-open && !root.delete-focus-trash ? 1 : 0;
-                        animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
-                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.veil-08;
-                        Text { accessible-role: none; text: root.lang-en ? "Cancel" : "Annuler"; color: Palette.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en ? "Cancel" : "Annuler";
-                            accessible-description: !root.delete-focus-trash
-                                ? (root.lang-en ? "Focused" : "Bouton focalisé") : "";
-                            accessible-enabled: root.delete-open;
-                            accessible-action-default => { if (root.delete-open) { self.clicked(); } }
-                            enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-cancelled(); fs.focus(); } } } }
-                Rectangle { width: 190px; height: 32px;
-                    Rectangle { x: -3px; y: -3px; width: parent.width + 6px; height: parent.height + 6px;
-                        border-radius: 11px; border-width: 2px; border-color: Palette.focus; background: transparent;
-                        opacity: root.delete-open && root.delete-focus-trash ? 1 : 0;
-                        animate opacity { duration: root.controls-dur; easing: ease-in-out; } }
-                    Rectangle { width: parent.width; height: parent.height; border-radius: 8px; background: Palette.accent-fill;
-                        Text { accessible-role: none; text: root.lang-en ? "Move to trash" : "Mettre à la corbeille"; color: Palette.on-accent; font-size: 14px; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
-                        TouchArea {
-                            accessible-role: button;
-                            accessible-label: root.lang-en ? "Move to trash" : "Mettre à la corbeille";
-                            accessible-description: root.delete-focus-trash
-                                ? (root.lang-en ? "Focused" : "Bouton focalisé") : "";
-                            accessible-enabled: root.delete-open;
-                            accessible-action-default => { if (root.delete-open) { self.clicked(); } }
-                            enabled: root.delete-open; clicked => { root.delete-open = false; root.delete-confirmed(); fs.focus(); } } } } }
-        }
-    }
     // Notice au-dessus des modales : l'OSD normal est sous
     // les modales, un refus de
     // dépôt y serait invisible et lu comme « dépôt cassé ».
@@ -8218,8 +8105,8 @@ export component App inherits Window {
     Rectangle {
         visible: root.notice-a11y-shown;
         accessible-role: none;
-        opacity: root.notice != "" && (root.delete-open
-            || root.text-edit-open || root.url-open) ? 1 : 0;
+        opacity: root.notice != "" && (root.text-edit-open
+            || root.url-open) ? 1 : 0;
         animate opacity { duration: root.notice != "" ? 0ms : root.osd-out-dur; easing: ease-in-out; }
         x: (parent.width - self.width) / 2;
         y: root.osd-y;
@@ -8750,7 +8637,8 @@ export component SettingsWindow inherits Window {
                                 for item[i] in root.rows: Rectangle {
                                     height: item.header ? 20px
                                         : item.kind == 2 ? 44px
-                                        : item.kind == 9 ? 32px : 56px;
+                                        : item.kind == 9 ? 32px
+                                        : item.kind == 10 ? 72px : 56px;
                                     if item.header: Text {
                                         accessible-role: text;
                                         accessible-label: item.accessible-label;
@@ -8775,7 +8663,7 @@ export component SettingsWindow inherits Window {
                                         }
                                         VerticalLayout {
                                             spacing: 4px;
-                                            if item.kind != 9: Text {
+                                            if item.kind != 9 && item.kind != 10: Text {
                                                 accessible-role: none;
                                                 height: 20px;
                                                 text: item.label;
@@ -8874,7 +8762,77 @@ export component SettingsWindow inherits Window {
                                                     vertical-alignment: center;
                                                 }
                                             }
-                                            if item.kind != 2 && item.kind != 9: HorizontalLayout {
+                                            if item.kind == 10: VerticalLayout {
+                                                spacing: 4px;
+                                                // Statut yt-dlp façon
+                                                // Nami : 12 secondaire,
+                                                // retour à la ligne.
+                                                Text {
+                                                    accessible-role: none;
+                                                    height: 32px;
+                                                    text: item.value;
+                                                    font-size: 12px;
+                                                    color: Palette.text-secondary;
+                                                    wrap: word-wrap;
+                                                    overflow: elide;
+                                                }
+                                                HorizontalLayout {
+                                                    height: 32px;
+                                                    spacing: 8px;
+                                                    alignment: start;
+                                                    Rectangle {
+                                                        width: 272px;
+                                                        height: 32px;
+                                                        border-radius: 4px;
+                                                        background: ytdlp-touch.has-hover && item.enabled
+                                                            ? Palette.veil-18 : Palette.veil-08;
+                                                        border-width: 1px;
+                                                        border-color: row-focus.has-focus
+                                                            ? Palette.accent : Palette.veil-18;
+                                                        animate background { duration: root.hover-dur; easing: ease-out; }
+                                                        Text {
+                                                            accessible-role: none;
+                                                            text: item.label;
+                                                            font-size: 14px;
+                                                            color: item.enabled ? Palette.text : Palette.text-secondary;
+                                                            horizontal-alignment: center;
+                                                            vertical-alignment: center;
+                                                        }
+                                                        ytdlp-touch := TouchArea {
+                                                            accessible-role: button;
+                                                            accessible-label: item.accessible-label;
+                                                            accessible-enabled: item.enabled;
+                                                            accessible-action-default => {
+                                                                if (item.enabled) {
+                                                                    self.clicked();
+                                                                }
+                                                            }
+                                                            enabled: item.enabled;
+                                                            clicked => {
+                                                                root.row-clicked(i);
+                                                            }
+                                                        }
+                                                    }
+                                                    // Progression 160
+                                                    // façon Nami,
+                                                    // seulement pendant
+                                                    // le téléchargement.
+                                                    if item.step-value >= 0: Rectangle {
+                                                        width: 160px;
+                                                        height: 4px;
+                                                        y: 14px;
+                                                        border-radius: 2px;
+                                                        background: Palette.veil-15;
+                                                        Rectangle {
+                                                            width: parent.width * item.step-value;
+                                                            height: parent.height;
+                                                            border-radius: 2px;
+                                                            background: Palette.accent;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if item.kind != 2 && item.kind != 9 && item.kind != 10: HorizontalLayout {
                                                 height: 32px;
                                                 spacing: 8px;
                                                 Rectangle {
@@ -9057,7 +9015,7 @@ export component SettingsWindow inherits Window {
                                             }
                                         }
                                         settings-row-touch := TouchArea {
-                                            width: item.kind == 9 ? 0px
+                                            width: item.kind == 9 || item.kind == 10 ? 0px
                                                 : item.folder-actions
                                                 ? parent.width - 320px
                                                 : item.browse
@@ -9074,12 +9032,12 @@ export component SettingsWindow inherits Window {
                                             accessible-item-count: root.rows.length;
                                             accessible-action-default => {
                                                 if (item.enabled
-                                                        && item.kind != 9) {
+                                                        && item.kind != 9 && item.kind != 10) {
                                                     root.row-clicked(i);
                                                 }
                                             }
                                             enabled: item.enabled
-                                                && item.kind != 9;
+                                                && item.kind != 9 && item.kind != 10;
                                             clicked => { root.row-clicked(i); }
                                         }
                                     }

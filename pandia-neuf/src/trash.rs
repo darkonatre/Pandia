@@ -1,94 +1,39 @@
-//! Fichier > Supprimer le fichier en cours, façon IINA :
-//! déplacement vers la corbeille du système, jamais de
-//! suppression définitive silencieuse.
+//! Corbeille du système pour la capture d'écran (action
+//! Supprimer de l'OSD capture, seule surface vivante) :
+//! déplacement récupérable, jamais de suppression
+//! définitive silencieuse. La modale de confirmation du
+//! fichier en cours, absente de Nami, a été purgée avec
+//! ses moteurs exclusifs (focus clavier, message, plan
+//! d'après-suppression, réessais après arrêt).
 //!
-//! Trois couches :
-//! - logique pure testable : éligibilité (fichier local
-//!   existant en cours seulement), message de confirmation
-//!   nommant le fichier, plan d'après-suppression (élément
-//!   suivant ou état vide) ;
+//! - éligibilité pure testable : fichier local existant,
+//!   flux/réseau/UNC/lien/chemin trop long refusés avant
+//!   tout appel ;
 //! - déplacement réel : Windows `SHFileOperationW` avec
-//!   `FOF_ALLOWUNDO` (corbeille, récupérable), chargé
-//!   dynamiquement depuis `shell32.dll` comme les autres
-//!   appels système du projet — aucune dépendance ajoutée.
-//!   Linux : `gio trash` (corbeille freedesktop). Autre
-//!   système : refus explicite, rien n'est supprimé ;
-//! - l'ordre sûr (essai sans couper la lecture, arrêt puis
-//!   réessais courts bornés si le verrou Windows bloque,
-//!   reprise du film si l'échec persiste) vit dans
-//!   `main.rs`, qui seul connaît libmpv, la playlist et
-//!   l'historique.
+//!   `FOF_ALLOWUNDO`, chargé dynamiquement depuis
+//!   `shell32.dll` ; Linux : `gio trash`. Autre système :
+//!   refus explicite, rien n'est supprimé.
 //!
 //! Succès jamais cru sur parole : après l'appel système,
-//! l'absence du fichier est revérifiée ([`verify_outcome`])
-//! avant tout nettoyage playlist/historique, et `main.rs`
-//! revérifie encore avant de nettoyer. Fichier toujours
-//! présent, ou présence indéterminable (erreur disque autre
-//! que « introuvable ») = échec, reprise de lecture, rien
-//! n'est retiré des listes. `Path::exists` ne sert pas à
-//! cette preuve : il rend `false` sur toute erreur, ce qui
-//! confondrait un chemin illisible avec un fichier parti.
+//! l'absence du fichier est revérifiée
+//! ([`verify_outcome`]). Fichier toujours présent, ou
+//! présence indéterminable = échec dit. `Path::exists`
+//! ne sert pas à cette preuve.
 //!
-//! Chemins longs Windows : l'API shell (`SHFileOperationW`)
-//! reste limitée à `MAX_PATH` (260 unités UTF-16, zéro
-//! terminal compris, donc 259 utiles) et rejette le préfixe
-//! verbatim `\\?\`, même sous la limite. Le préfixe n'est
-//! donc appliqué qu'aux sondes disque (éligibilité,
-//! existence), où il est sûr et lève la limite ; il n'est
-//! jamais passé à l'API shell. Au-delà de 259, refus
-//! explicite avant confirmation plutôt qu'un échec opaque
-//! de l'API shell : raccourcir le chemin puis réessayer.
-//! Garde-fous « jamais définitif » : flux réseau, chemins
-//! UNC et (sous Windows) lecteurs non fixes sont refusés
-//! avant tout appel, car la corbeille n'y est pas garantie.
-//! `FOF_NOCONFIRMATION` n'est volontairement pas posé et
+//! Chemins longs Windows : l'API shell reste limitée à
+//! `MAX_PATH` (259 unités UTF-16 utiles) et rejette le
+//! préfixe verbatim ; au-delà, refus explicite.
+//! `FOF_NOCONFIRMATION` n'est pas posé et
 //! `FOF_WANTNUKEWARNING` l'est : si Windows ne peut pas
-//! recycler (corbeille désactivée, fichier trop gros), il
-//! avertit lui-même avant toute suppression définitive et
-//! l'utilisateur peut annuler — Pandia ne la fait jamais
-//! en silence.
+//! recycler, il avertit avant toute suppression
+//! définitive et l'utilisateur peut annuler.
 //!
-//! TOCTOU de la modale : entre l'ouverture de la
-//! confirmation et le clic « Mettre à la corbeille », un
-//! autre programme peut remplacer ou modifier le fichier
-//! au même chemin — l'utilisateur n'a confirmé que
-//! l'ancien. L'identité du fichier (chemin canonique
-//! normalisé, taille, date de modification, et couple
-//! volume/index quand il est accessible sans dépendance :
-//! `dev`/`ino` Unix, numéro de série de volume + index de
-//! fichier Windows via `GetFileInformationByHandle`
-//! chargé dynamiquement) est donc capturée à l'ouverture
-//! ([`capture_identity`]) et revérifiée juste avant chaque
-//! tentative de corbeille ([`move_to_trash_verified`]).
-//! Différence, disparition ou identité devenue illisible =
-//! refus avant tout appel système : rien n'est supprimé
-//! et, à la première tentative, la lecture n'a pas été
-//! touchée. Limite honnête : l'API corbeille travaille par
-//! chemin, pas par descripteur ouvert ; il reste une
-//! fenêtre de quelques microsecondes entre la
-//! revérification et l'appel système, contre toute la
-//! durée d'affichage de la modale auparavant.
-//!
-//! Lecture seule : détectée à l'ouverture de la
-//! confirmation (faits disque de l'éligibilité, portés
-//! par le candidat) et signalée dans la modale — Windows
-//! peut refuser de recycler un fichier en lecture seule.
-//! Ce n'est pas un refus d'éligibilité : l'utilisateur
-//! peut quand même confirmer, mais Pandia ne force
-//! jamais rien (l'attribut lecture seule n'est ni retiré
-//! ni contourné, aucune suppression définitive de
-//! remplacement).
-//!
-//! Échecs différenciés : la notice dit la cause quand
-//! elle est connue — verrouillé/accès refusé, absent,
-//! chemin trop long, ou autre code système affiché tel
-//! quel — au lieu d'un « refusé par le système »
-//! générique. Le mapping code système / nature d'erreur
-//! / détail système → cause est pur et testé
-//! ([`TrashFailureCause`]) ; il décide aussi si arrêter
-//! la lecture pour réessayer a un sens (verrou probable
-//! ou cause inconnue) ou non (absent, chemin trop long :
-//! refus sans couper la lecture).
+//! Identité : capturée à la prise de la capture
+//! ([`capture_identity`]), revérifiée juste avant la
+//! corbeille ([`move_to_trash_verified`]) ; un fichier
+//! remplacé au même chemin n'est jamais supprimé.
+//! Lecture seule : pas un refus, jamais forcée,
+//! l'attribut n'est pas retiré.
 
 use std::path::Path;
 use std::time::SystemTime;
@@ -103,7 +48,7 @@ pub struct FileFacts {
     pub is_symlink: bool,
     /// Attribut lecture seule du fichier (Windows :
     /// `FILE_ATTRIBUTE_READONLY` via std ; Unix : aucun
-    /// bit d'écriture). Signalé dans la confirmation,
+    /// bit d'écriture). Signalé à l'appelant,
     /// jamais un refus ni un forçage (voir en-tête).
     pub readonly: bool,
 }
@@ -240,25 +185,16 @@ pub fn probe_existence(path: &Path) -> Existence {
     }
 }
 
-/// Fichier prêt à être confirmé puis mis à la corbeille.
+/// Fichier local éligible à la corbeille (chemin
+/// effectif, préfixe verbatim retiré).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeleteCandidate {
-    /// Chemin tel que connu du lecteur (current_path).
     pub path: String,
-    /// Nom seul, nettoyé pour l'affichage de confirmation.
-    pub file_name: String,
-    /// Lecture seule relevée à l'ouverture de la
-    /// confirmation : signalée dans la modale (Windows
-    /// peut refuser, rien ne sera forcé), sans bloquer
-    /// l'éligibilité.
-    pub readonly: bool,
 }
 
 /// Refus d'éligibilité, avec message affichable tel quel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeleteRefusal {
-    NoMedia,
-    NoCurrentFile,
     RemoteStream,
     NetworkPath,
     Missing,
@@ -267,7 +203,7 @@ pub enum DeleteRefusal {
     NoFileName,
     /// Chemin de lecteur Windows trop long pour l'API
     /// shell de la corbeille (`MAX_PATH`), détecté avant
-    /// confirmation : refus explicite, rien n'est tenté.
+    /// l'appel : refus explicite, rien n'est tenté.
     PathTooLong,
     UnsupportedPlatform,
 }
@@ -275,8 +211,6 @@ pub enum DeleteRefusal {
 impl DeleteRefusal {
     pub fn message_fr(self) -> &'static str {
         match self {
-            DeleteRefusal::NoMedia => "Aucun fichier en cours à supprimer",
-            DeleteRefusal::NoCurrentFile => "Aucun fichier en cours à supprimer",
             DeleteRefusal::RemoteStream => {
                 "Flux distant : rien à mettre à la corbeille"
             }
@@ -312,8 +246,6 @@ impl DeleteRefusal {
             return self.message_fr();
         }
         match self {
-            DeleteRefusal::NoMedia => "There is no current file to delete",
-            DeleteRefusal::NoCurrentFile => "There is no current file to delete",
             DeleteRefusal::RemoteStream => {
                 "Remote stream: there is nothing to move to the trash"
             }
@@ -365,48 +297,13 @@ fn raw_file_name(path: &str) -> Option<&str> {
     }
 }
 
-/// Nom affichable dans la confirmation : contrôles et
-/// marques de direction Unicode neutralisés (un nom piégé
-/// ne doit pas inverser le texte de la confirmation),
-/// blancs réduits, borné sans perdre le début du nom.
-pub fn display_file_name(name: &str) -> String {
-    let mut out = String::new();
-    let mut last_space = true;
-    for c in name.chars() {
-        let c = if c.is_control()
-            || matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        {
-            ' '
-        } else {
-            c
-        };
-        if c.is_whitespace() {
-            if !last_space {
-                out.push(' ');
-                last_space = true;
-            }
-        } else {
-            out.push(c);
-            last_space = false;
-        }
-    }
-    let out = out.trim().to_string();
-    const MAX: usize = 120;
-    if out.chars().count() > MAX {
-        let kept: String = out.chars().take(MAX - 1).collect();
-        format!("{}…", kept.trim_end())
-    } else {
-        out
-    }
-}
-
 /// Longueur maximale, en unités UTF-16, d'un chemin passé
 /// à `SHFileOperationW` : `MAX_PATH` vaut 260 zéro terminal
 /// compris, donc 259 utiles. L'API shell reste limitée à
 /// `MAX_PATH` et rejette le préfixe verbatim `\\?\` (même
 /// sous la limite) : aucun préfixe ne peut donc sauver un
 /// chemin plus long côté corbeille, d'où le refus explicite
-/// avant confirmation plutôt qu'un échec opaque de l'API.
+/// avant l'appel plutôt qu'un échec opaque de l'API.
 pub const MAX_SHELL_PATH_UTF16: usize = 259;
 
 /// Ce chemin de lecteur Windows dépasse-t-il ce que l'API
@@ -429,34 +326,20 @@ pub fn windows_shell_path_too_long(path: &str) -> bool {
     rest.encode_utf16().count() > MAX_SHELL_PATH_UTF16
 }
 
-/// Éligibilité pure : seulement un fichier local existant,
-/// en cours de lecture. Tout le reste est refusé avec une
-/// raison affichable, avant la moindre confirmation.
-pub fn eligibility(
-    has_media: bool,
-    current_path: Option<&str>,
-    facts: FileFacts,
-) -> Result<DeleteCandidate, DeleteRefusal> {
-    eligibility_inner(has_media, current_path, facts, cfg!(windows))
-}
-
-/// Éligibilité d'un fichier d'historique (cahier §4 :
-/// « Déplacer dans la corbeille… » du menu contextuel),
-/// pas forcément en cours de lecture : mêmes refus que
-/// [`eligibility`] (flux, réseau/UNC, absent, lien,
-/// chemin trop long), sans exiger de média. La
-/// confirmation et l'identité restent obligatoires.
+/// Éligibilité d'un fichier local (capture d'écran) :
+/// flux, réseau/UNC, absent, lien et chemin trop long
+/// refusés avant tout appel système.
 pub fn eligibility_history(
     path: &str,
     facts: FileFacts,
 ) -> Result<DeleteCandidate, DeleteRefusal> {
-    eligibility_inner(true, Some(path), facts, cfg!(windows))
+    eligibility_inner(path, facts, cfg!(windows))
 }
 
-/// Candidat corbeille d'historique depuis le seul chemin :
+/// Candidat corbeille depuis le seul chemin :
 /// flux et réseau/UNC refusés sur la forme, avant toute
 /// sonde disque (un NAS muet ne doit jamais figer
-/// l'interface à l'ouverture du menu), puis éligibilité
+/// l'interface), puis éligibilité
 /// complète avec faits réels.
 pub fn history_candidate(
     path: &str,
@@ -479,28 +362,19 @@ pub fn history_candidate(
     )
 }
 
-/// L'entrée d'historique peut-elle proposer la corbeille
-/// active dans son menu ? Même verdict que
-/// [`history_candidate`], sans sonde réseau.
-pub fn history_trash_enabled(path: &str) -> bool {
-    history_candidate(path).is_ok()
-}
-
 /// `windows_shell` = la corbeille passera par l'API shell
 /// Windows (limite `MAX_PATH`) ; paramètre explicite pour
 /// que le refus chemin-trop-long soit testable hors
 /// Windows. Sous Linux (`gio trash`), pas de telle limite.
 fn eligibility_inner(
-    has_media: bool,
-    current_path: Option<&str>,
+    path: &str,
     facts: FileFacts,
     windows_shell: bool,
 ) -> Result<DeleteCandidate, DeleteRefusal> {
-    if !has_media {
-        return Err(DeleteRefusal::NoMedia);
+    let path = path.trim();
+    if path.is_empty() {
+        return Err(DeleteRefusal::NoFileName);
     }
-    let path = current_path.map(str::trim).filter(|p| !p.is_empty())
-        .ok_or(DeleteRefusal::NoCurrentFile)?;
     // Tout schéma « xxx:// » est un flux ou un protocole
     // libmpv (https, rtsp, dvd…), jamais un fichier local.
     // Un chemin Windows « C:\… » ne contient pas « :// ».
@@ -524,7 +398,7 @@ fn eligibility_inner(
     } else {
         path
     };
-    let file_name = raw_file_name(effective).ok_or(DeleteRefusal::NoFileName)?;
+    raw_file_name(effective).ok_or(DeleteRefusal::NoFileName)?;
     if !facts.exists {
         return Err(DeleteRefusal::Missing);
     }
@@ -534,7 +408,7 @@ fn eligibility_inner(
     if !facts.is_file {
         return Err(DeleteRefusal::NotAFile);
     }
-    // Avant confirmation, donc avant tout arrêt de lecture :
+    // Avant tout appel système :
     // l'utilisateur apprend la limite et le remède, la
     // lecture n'est pas touchée.
     if windows_shell && windows_shell_path_too_long(effective) {
@@ -543,58 +417,15 @@ fn eligibility_inner(
     if !trash_supported() {
         return Err(DeleteRefusal::UnsupportedPlatform);
     }
-    // Lecture seule : pas un refus. Le candidat la porte
-    // jusqu'à la modale, qui prévient que Windows peut
-    // refuser et que rien ne sera forcé.
+    // Lecture seule : pas un refus, jamais forcée.
     Ok(DeleteCandidate {
         path: effective.to_string(),
-        file_name: display_file_name(file_name),
-        readonly: facts.readonly,
     })
 }
 
-/// Message de confirmation : nomme le fichier, dit que
-/// c'est la corbeille et que c'est récupérable, jamais
-/// une suppression définitive. Fichier en lecture seule
-/// (relevé à l'ouverture) : la modale le signale et
-/// prévient que Windows peut refuser — confirmer reste
-/// possible, mais rien ne sera forcé (attribut jamais
-/// retiré par Pandia).
-pub fn confirmation_message(file_name: &str, readonly: bool) -> String {
-    confirmation_message_lang(file_name, readonly, false)
-}
-
-/// Même message dans la langue de l'interface ; le nom
-/// du fichier n'est jamais traduit.
-pub fn confirmation_message_lang(
-    file_name: &str,
-    readonly: bool,
-    lang_en: bool,
-) -> String {
-    let name = display_file_name(file_name);
-    let mut message = if lang_en {
-        format!(
-            "\u{201c}{name}\u{201d} will be moved to the trash. You can recover it there: this is not a permanent deletion."
-        )
-    } else {
-        format!(
-            "« {name} » sera déplacé dans la corbeille. Vous pourrez le récupérer là-bas : ce n'est pas une suppression définitive."
-        )
-    };
-    if readonly {
-        message.push_str(if lang_en {
-            " Warning: this file is read-only. Windows may refuse to move it to the trash; Pandia will not force anything (the read-only attribute will not be removed)."
-        } else {
-            " Attention : ce fichier est en lecture seule. Windows peut refuser de le mettre à la corbeille ; Pandia ne forcera rien (l'attribut lecture seule ne sera pas retiré)."
-        });
-    }
-    message
-}
-
-/// Identité du fichier capturée à l'ouverture de la
-/// confirmation, revérifiée juste avant la corbeille :
-/// c'est le fichier nommé dans la modale, pas seulement
-/// son chemin. Un remplacement au même chemin (autre
+/// Identité du fichier capturée à la prise de la
+/// capture, revérifiée juste avant la corbeille : c'est
+/// ce fichier-là, pas seulement son chemin. Un remplacement au même chemin (autre
 /// contenu, même taille et date restaurée) est attrapé
 /// par le couple volume/index quand il est disponible.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -656,22 +487,22 @@ impl IdentityChange {
     pub fn message_fr(self) -> &'static str {
         match self {
             IdentityChange::CanonicalPath => {
-                "Le fichier a changé depuis l'ouverture de la confirmation (son chemin réel n'est plus le même) : suppression annulée, rien n'a été supprimé"
+                "Le fichier a changé depuis la capture (son chemin réel n'est plus le même) : suppression annulée, rien n'a été supprimé"
             }
             IdentityChange::Size => {
-                "Le fichier a changé depuis l'ouverture de la confirmation (sa taille a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"
+                "Le fichier a changé depuis la capture (sa taille a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"
             }
             IdentityChange::Modified => {
-                "Le fichier a changé depuis l'ouverture de la confirmation (sa date de modification a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"
+                "Le fichier a changé depuis la capture (sa date de modification a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"
             }
             IdentityChange::VolumeOrIndex => {
-                "Le fichier a changé depuis l'ouverture de la confirmation (ce n'est plus le même fichier sur le disque, il a été remplacé) : suppression annulée, rien n'a été supprimé"
+                "Le fichier a changé depuis la capture (ce n'est plus le même fichier sur le disque, il a été remplacé) : suppression annulée, rien n'a été supprimé"
             }
             IdentityChange::IndexUnavailable => {
-                "Impossible de vérifier que c'est toujours le même fichier depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"
+                "Impossible de vérifier que c'est toujours le même fichier depuis la capture : suppression annulée, rien n'a été supprimé"
             }
             IdentityChange::Unreadable => {
-                "Le fichier a changé ou disparu depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"
+                "Le fichier a changé ou disparu depuis la capture : suppression annulée, rien n'a été supprimé"
             }
         }
     }
@@ -685,22 +516,22 @@ impl IdentityChange {
         }
         match self {
             IdentityChange::CanonicalPath => {
-                "The file has changed since the confirmation dialog opened (its actual path is no longer the same): deletion cancelled, nothing was deleted"
+                "The file has changed since the screenshot was taken (its actual path is no longer the same): deletion cancelled, nothing was deleted"
             }
             IdentityChange::Size => {
-                "The file has changed since the confirmation dialog opened (its size has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
+                "The file has changed since the screenshot was taken (its size has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
             }
             IdentityChange::Modified => {
-                "The file has changed since the confirmation dialog opened (its modification date has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
+                "The file has changed since the screenshot was taken (its modification date has changed; it was modified or replaced): deletion cancelled, nothing was deleted"
             }
             IdentityChange::VolumeOrIndex => {
-                "The file has changed since the confirmation dialog opened (it is no longer the same file on disk; it was replaced): deletion cancelled, nothing was deleted"
+                "The file has changed since the screenshot was taken (it is no longer the same file on disk; it was replaced): deletion cancelled, nothing was deleted"
             }
             IdentityChange::IndexUnavailable => {
-                "Couldn't verify that this is still the same file since the confirmation dialog opened: deletion cancelled, nothing was deleted"
+                "Couldn't verify that this is still the same file since the screenshot was taken: deletion cancelled, nothing was deleted"
             }
             IdentityChange::Unreadable => {
-                "The file has changed or disappeared since the confirmation dialog opened: deletion cancelled, nothing was deleted"
+                "The file has changed or disappeared since the screenshot was taken: deletion cancelled, nothing was deleted"
             }
         }
     }
@@ -937,203 +768,6 @@ pub fn verify_identity_lang(
     compare_identity(expected, &actual).map_err(|change| {
         TrashError::Refused(change.message_lang(lang_en).to_string())
     })
-}
-
-/// Bouton focalisé dans la confirmation corbeille.
-/// L'ouverture focalise toujours `Cancel` (le choix sûr) :
-/// Entrée ou Espace immédiats annulent, confirmer demande
-/// un geste explicite (Tab/flèche puis Entrée/Espace, ou
-/// clic sur le bouton bleu).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeleteConfirmFocus {
-    Cancel,
-    Trash,
-}
-
-/// Touche reçue par la confirmation, déjà normalisée par
-/// l'interface (voir [`DeleteConfirmKey::from_name`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeleteConfirmKey {
-    /// Tabulation (Maj+Tab = sens inverse ; à deux boutons,
-    /// les deux basculent).
-    Tab { shift: bool },
-    Left,
-    Right,
-    /// Entrée ou Espace : active le bouton focalisé, lui seul.
-    Activate,
-    Escape,
-    /// Toute autre touche : avalée sans effet, la modale
-    /// garde le clavier.
-    Other,
-}
-
-impl DeleteConfirmKey {
-    /// Nom normalisé par l'interface (`"Tab"`, `"Left"`,
-    /// `"Right"`, `"Return"`, `" "`, `"Escape"`…) + Maj +
-    /// modificateur Ctrl/Alt/Meta. Échap annule toujours,
-    /// même modifié ; les autres raccourcis modifiés
-    /// (Ctrl+Entrée…) ne font rien : seule la touche nue
-    /// (Maj tolérée) agit sur la modale destructive.
-    pub fn from_name(name: &str, shift: bool, modified: bool) -> Self {
-        if name == "Escape" {
-            return DeleteConfirmKey::Escape;
-        }
-        if modified {
-            return DeleteConfirmKey::Other;
-        }
-        match name {
-            "Tab" => DeleteConfirmKey::Tab { shift },
-            "Left" => DeleteConfirmKey::Left,
-            "Right" => DeleteConfirmKey::Right,
-            "Return" | " " => DeleteConfirmKey::Activate,
-            _ => DeleteConfirmKey::Other,
-        }
-    }
-}
-
-/// Ce que l'appelant doit faire après une touche.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DeleteConfirmOutcome {
-    /// Rester ouvert (focus éventuellement basculé).
-    None,
-    /// Fermer sans aucun effet.
-    Cancel,
-    /// Fermer et mettre à la corbeille.
-    Confirm,
-}
-
-/// État clavier de la confirmation corbeille, pur et
-/// testable : l'interface affiche l'anneau de focus selon
-/// [`DeleteConfirm::trash_focused`] et renvoie les touches,
-/// `main.rs` applique le résultat aux callbacks existants
-/// (annulation/confirmation, clic inchangé).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DeleteConfirm {
-    focus: DeleteConfirmFocus,
-}
-
-impl Default for DeleteConfirm {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl DeleteConfirm {
-    /// État d'ouverture : Annuler focalisé, toujours.
-    pub fn new() -> Self {
-        Self { focus: DeleteConfirmFocus::Cancel }
-    }
-
-    /// Réouverture : retour au choix sûr, quel que soit le
-    /// focus laissé par la confirmation précédente.
-    pub fn reset(&mut self) {
-        self.focus = DeleteConfirmFocus::Cancel;
-    }
-
-    pub fn focus(&self) -> DeleteConfirmFocus {
-        self.focus
-    }
-
-    pub fn trash_focused(&self) -> bool {
-        self.focus == DeleteConfirmFocus::Trash
-    }
-
-    fn toggle(&mut self) {
-        self.focus = match self.focus {
-            DeleteConfirmFocus::Cancel => DeleteConfirmFocus::Trash,
-            DeleteConfirmFocus::Trash => DeleteConfirmFocus::Cancel,
-        };
-    }
-
-    /// Une touche dans la modale ouverte. Tab, Maj+Tab et
-    /// les flèches gauche/droite basculent entre les deux
-    /// boutons ; Entrée/Espace activent le bouton focalisé
-    /// uniquement ; Échap annule quel que soit le focus.
-    pub fn handle_key(&mut self, key: DeleteConfirmKey) -> DeleteConfirmOutcome {
-        match key {
-            DeleteConfirmKey::Tab { .. }
-            | DeleteConfirmKey::Left
-            | DeleteConfirmKey::Right => {
-                self.toggle();
-                DeleteConfirmOutcome::None
-            }
-            DeleteConfirmKey::Activate => match self.focus {
-                DeleteConfirmFocus::Cancel => DeleteConfirmOutcome::Cancel,
-                DeleteConfirmFocus::Trash => DeleteConfirmOutcome::Confirm,
-            },
-            DeleteConfirmKey::Escape => DeleteConfirmOutcome::Cancel,
-            DeleteConfirmKey::Other => DeleteConfirmOutcome::None,
-        }
-    }
-}
-
-/// Plan d'après-suppression, pur : ce qui reste dans la
-/// playlist et où la lecture reprend.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AfterDeletePlan {
-    /// Chemins restants, ordre d'origine, doublons du
-    /// fichier supprimé retirés (comparaison façon
-    /// Windows, casse et séparateurs ignorés).
-    pub remaining: Vec<String>,
-    /// Indice dans `remaining` du premier élément après le
-    /// fichier supprimé ; `None` = état vide propre, même
-    /// s'il reste des éléments avant (on ne reboucle pas).
-    pub next_index: Option<usize>,
-    pub next_path: Option<String>,
-}
-
-pub fn plan_after_delete(playlist_paths: &[String], deleted_path: &str) -> AfterDeletePlan {
-    let deleted_key = crate::launch::dedup_key(deleted_path);
-    let first_deleted = playlist_paths
-        .iter()
-        .position(|p| crate::launch::dedup_key(p) == deleted_key);
-    let mut remaining: Vec<String> = Vec::new();
-    let mut next_index = None;
-    for (i, path) in playlist_paths.iter().enumerate() {
-        if crate::launch::dedup_key(path) == deleted_key {
-            continue;
-        }
-        if next_index.is_none()
-            && first_deleted.is_some_and(|first| i > first)
-        {
-            next_index = Some(remaining.len());
-        }
-        remaining.push(path.clone());
-    }
-    let next_path = next_index.map(|i| remaining[i].clone());
-    AfterDeletePlan { remaining, next_index, next_path }
-}
-
-/// Indice du fichier dans la playlist d'origine, pour la
-/// reprise après un échec de corbeille (lecture restaurée
-/// à sa place, pas en fin de liste).
-pub fn recovery_index(playlist_paths: &[String], path: &str) -> Option<usize> {
-    let key = crate::launch::dedup_key(path);
-    playlist_paths.iter().position(|p| crate::launch::dedup_key(p) == key)
-}
-
-/// Pauses avant chaque réessai corbeille après l'arrêt
-/// libmpv (premier réessai immédiat), en millisecondes.
-/// Le verrou du fichier se libère vite après `stop` : la
-/// fermeture du démultiplexeur prend typiquement quelques
-/// dizaines de millisecondes, le réessai immédiat réussit
-/// donc souvent, et les pauses croissantes couvrent une
-/// fermeture lente. Au-delà de ce budget, l'échec n'est
-/// presque plus le verrou libmpv (autre processus, droits)
-/// et insister ne ferait que figer l'interface : on rend
-/// la main et la lecture reprend. Total des pauses :
-/// 450 ms (≤ 500 ms), au plus 5 appels système — contre
-/// 30 × 50 ms avant l'audit. Un mécanisme non bloquant
-/// (thread + événement de fin) a été écarté : il faudrait
-/// faire traverser candidat, playlist et historique entre
-/// threads et gérer l'utilisateur qui ouvre un autre
-/// fichier entre-temps, une usine à gaz pour moins d'une
-/// demi-seconde bornée.
-pub const RETRY_DELAYS_AFTER_STOP_MS: &[u64] = &[0, 50, 100, 150, 150];
-
-/// Budget total de pauses des réessais après arrêt.
-pub fn retry_pause_budget_ms() -> u64 {
-    RETRY_DELAYS_AFTER_STOP_MS.iter().sum()
 }
 
 /// Cause d'un échec de corbeille, pour une notice
@@ -1408,36 +1042,17 @@ pub fn verify_outcome_lang(
     match (apparent, existence) {
         (_, Existence::Gone) => Ok(()),
         (Ok(()), Existence::Present) => Err(TrashError::Failed(if lang_en {
-            "The trash reported success, but the file is still on disk: playlist and history were left unchanged".into()
+            "The trash reported success, but the file is still on disk: nothing was cleaned up".into()
         } else {
-            "La corbeille a annoncé un succès, mais le fichier est toujours présent sur le disque : playlist et historique inchangés".into()
+            "La corbeille a annoncé un succès, mais le fichier est toujours présent sur le disque : rien n'a été nettoyé".into()
         })),
         (Ok(()), Existence::Unknown) => Err(TrashError::Failed(if lang_en {
-            "Couldn't verify whether the file actually left the disk: to be safe, playlist and history were left unchanged".into()
+            "Couldn't verify whether the file actually left the disk: to be safe, nothing was cleaned up".into()
         } else {
-            "Impossible de vérifier si le fichier a bien quitté le disque : par prudence, playlist et historique inchangés".into()
+            "Impossible de vérifier si le fichier a bien quitté le disque : par prudence, rien n'a été nettoyé".into()
         })),
         (Err(e), Existence::Present | Existence::Unknown) => Err(e),
     }
-}
-
-/// Dernière vérification avant nettoyage des listes,
-/// côté appelant : seule une absence prouvée laisse
-/// passer. Un fichier réapparu entre l'appel système et
-/// ce contrôle (recréé par un autre programme) n'est
-/// surtout pas re-supprimé : c'est un échec, la lecture
-/// reprend et les listes restent intactes.
-pub fn confirm_gone(existence: Existence) -> Result<(), TrashError> {
-    confirm_gone_lang(existence, false)
-}
-
-/// Même dernière vérification, échec éventuel dans la
-/// langue de l'interface.
-pub fn confirm_gone_lang(
-    existence: Existence,
-    lang_en: bool,
-) -> Result<(), TrashError> {
-    verify_outcome_lang(Ok(()), existence, lang_en)
 }
 
 /// Déplace `path` vers la corbeille du système. Ne fait
@@ -1812,12 +1427,11 @@ mod tests {
 
     #[test]
     fn eligible_fichier_local_existant() {
-        let c = eligibility(true, Some(r"D:\Films\Mon Film 2024.mkv"), facts_ok())
+        let c = eligibility_history(r"D:\Films\Mon Film 2024.mkv", facts_ok())
             .expect("éligible");
-        assert_eq!(c.file_name, "Mon Film 2024.mkv");
         assert_eq!(c.path, r"D:\Films\Mon Film 2024.mkv");
-        let c = eligibility(true, Some("/films/épisode.mp4"), facts_ok()).unwrap();
-        assert_eq!(c.file_name, "épisode.mp4");
+        let c = eligibility_history("/films/épisode.mp4", facts_ok()).unwrap();
+        assert_eq!(c.path, "/films/épisode.mp4");
     }
 
     #[test]
@@ -1827,7 +1441,7 @@ mod tests {
         // flux/réseau/absent/lien refusés comme le courant.
         let c = eligibility_history(r"D:\Films\Ancien.mkv", facts_ok())
             .expect("éligible hors lecture");
-        assert_eq!(c.file_name, "Ancien.mkv");
+        assert_eq!(c.path, r"D:\Films\Ancien.mkv");
         assert_eq!(
             eligibility_history("https://exemple.test/f.mkv", facts_ok()),
             Err(DeleteRefusal::RemoteStream));
@@ -1845,13 +1459,8 @@ mod tests {
     }
 
     #[test]
-    fn refus_sans_media_flux_reseau_absent_dossier_lien() {
-        assert_eq!(
-            eligibility(false, Some(r"D:\a.mkv"), facts_ok()),
-            Err(DeleteRefusal::NoMedia)
-        );
-        assert_eq!(eligibility(true, None, facts_ok()), Err(DeleteRefusal::NoCurrentFile));
-        assert_eq!(eligibility(true, Some("  "), facts_ok()), Err(DeleteRefusal::NoCurrentFile));
+    fn refus_flux_reseau_absent_dossier_lien() {
+        assert_eq!(eligibility_history("  ", facts_ok()), Err(DeleteRefusal::NoFileName));
         for url in [
             "https://exemple.test/film.mkv",
             "http://exemple.test/v",
@@ -1860,46 +1469,40 @@ mod tests {
             "-",
         ] {
             assert_eq!(
-                eligibility(true, Some(url), facts_ok()),
+                eligibility_history(url, facts_ok()),
                 Err(DeleteRefusal::RemoteStream),
                 "{url}"
             );
         }
         for unc in [r"\\serveur\partage\film.mkv", "//serveur/partage/film.mkv"] {
             assert_eq!(
-                eligibility(true, Some(unc), facts_ok()),
+                eligibility_history(unc, facts_ok()),
                 Err(DeleteRefusal::NetworkPath),
                 "{unc}"
             );
         }
         assert_eq!(
-            eligibility(true, Some(r"D:\absent.mkv"), FileFacts::default()),
+            eligibility_history(r"D:\absent.mkv", FileFacts::default()),
             Err(DeleteRefusal::Missing)
         );
         assert_eq!(
-            eligibility(
-                true,
-                Some(r"D:\Films"),
+            eligibility_history(r"D:\Films",
                 FileFacts { exists: true, is_file: false, is_symlink: false, readonly: false }
             ),
             Err(DeleteRefusal::NotAFile)
         );
         assert_eq!(
-            eligibility(
-                true,
-                Some(r"D:\lien.mkv"),
+            eligibility_history(r"D:\lien.mkv",
                 FileFacts { exists: true, is_file: true, is_symlink: true, readonly: false }
             ),
             Err(DeleteRefusal::Symlink)
         );
         assert_eq!(
-            eligibility(true, Some(r"D:\Films\"), facts_ok()),
+            eligibility_history(r"D:\Films\", facts_ok()),
             Err(DeleteRefusal::NoFileName)
         );
         // Chaque refus a un message affichable non vide.
         for r in [
-            DeleteRefusal::NoMedia,
-            DeleteRefusal::NoCurrentFile,
             DeleteRefusal::RemoteStream,
             DeleteRefusal::NetworkPath,
             DeleteRefusal::Missing,
@@ -1911,64 +1514,6 @@ mod tests {
         ] {
             assert!(!r.message_fr().is_empty());
         }
-    }
-
-    #[test]
-    fn confirmation_nomme_le_fichier_et_la_corbeille() {
-        let msg = confirmation_message("Mon Film 2024.mkv", false);
-        assert!(msg.contains("Mon Film 2024.mkv"), "{msg}");
-        assert!(msg.contains("corbeille"), "{msg}");
-        assert!(msg.contains("récupérer"), "{msg}");
-        assert!(msg.contains("pas une suppression définitive"), "{msg}");
-        // Sans lecture seule, aucun avertissement parasite.
-        assert!(!msg.contains("lecture seule"), "{msg}");
-        // Nom piégé : contrôles et inversion de direction
-        // neutralisés avant affichage.
-        let msg = confirmation_message("film\u{202e}gpj.mkv\n", false);
-        assert!(!msg.contains('\u{202e}'), "{msg:?}");
-        assert!(!msg.contains('\n'), "{msg:?}");
-    }
-
-    #[test]
-    fn confirmation_anglaise_nom_jamais_traduit() {
-        let msg = confirmation_message_lang("Mon Film 2024.mkv", true, true);
-        assert!(msg.contains("Mon Film 2024.mkv"), "{msg}");
-        assert!(msg.contains("moved to the trash"), "{msg}");
-        assert!(msg.contains("not a permanent deletion"), "{msg}");
-        assert!(msg.contains("read-only"), "{msg}");
-        assert!(!msg.contains("corbeille"), "{msg}");
-        // Français strictement inchangé par la variante.
-        assert_eq!(confirmation_message_lang("a.mkv", false, false),
-                   confirmation_message("a.mkv", false));
-    }
-
-    #[test]
-    fn lecture_seule_signalee_dans_la_modale_sans_refus_ni_forcage() {
-        // Éligible malgré la lecture seule : pas un refus,
-        // le candidat la porte jusqu'à la confirmation.
-        let mut facts = facts_ok();
-        facts.readonly = true;
-        let candidate =
-            eligibility(true, Some(r"D:\Films\protégé.mkv"), facts)
-                .expect("lecture seule éligible, pas refusée");
-        assert!(candidate.readonly);
-        assert!(!eligibility(true, Some(r"D:\Films\a.mkv"), facts_ok())
-            .unwrap()
-            .readonly);
-        // La modale signale, prévient que Windows peut
-        // refuser et que rien ne sera forcé.
-        let msg = confirmation_message(&candidate.file_name, candidate.readonly);
-        assert!(msg.contains("protégé.mkv"), "{msg}");
-        assert!(msg.contains("en lecture seule"), "{msg}");
-        assert!(msg.contains("Windows peut refuser"), "{msg}");
-        assert!(msg.contains("ne forcera rien"), "{msg}");
-        assert!(
-            msg.contains("l'attribut lecture seule ne sera pas retiré"),
-            "{msg}"
-        );
-        // Le message de base reste présent en entier.
-        assert!(msg.contains("récupérer"), "{msg}");
-        assert!(msg.contains("pas une suppression définitive"), "{msg}");
     }
 
     #[test]
@@ -2128,8 +1673,6 @@ mod tests {
         // Refus d'éligibilité : EN non vide, différent du
         // FR, et FR strictement inchangé (texte exact).
         for (refusal, fr) in [
-            (DeleteRefusal::NoMedia, "Aucun fichier en cours à supprimer"),
-            (DeleteRefusal::NoCurrentFile, "Aucun fichier en cours à supprimer"),
             (DeleteRefusal::RemoteStream, "Flux distant : rien à mettre à la corbeille"),
             (DeleteRefusal::NetworkPath, "Fichier sur le réseau : la corbeille Windows n'y est pas garantie, suppression refusée pour ne rien perdre définitivement"),
             (DeleteRefusal::Missing, "Fichier introuvable sur le disque : rien n'a été supprimé"),
@@ -2153,12 +1696,12 @@ mod tests {
 
         // Changement d'identité pendant la modale.
         for (change, fr) in [
-            (IdentityChange::CanonicalPath, "Le fichier a changé depuis l'ouverture de la confirmation (son chemin réel n'est plus le même) : suppression annulée, rien n'a été supprimé"),
-            (IdentityChange::Size, "Le fichier a changé depuis l'ouverture de la confirmation (sa taille a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
-            (IdentityChange::Modified, "Le fichier a changé depuis l'ouverture de la confirmation (sa date de modification a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
-            (IdentityChange::VolumeOrIndex, "Le fichier a changé depuis l'ouverture de la confirmation (ce n'est plus le même fichier sur le disque, il a été remplacé) : suppression annulée, rien n'a été supprimé"),
-            (IdentityChange::IndexUnavailable, "Impossible de vérifier que c'est toujours le même fichier depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"),
-            (IdentityChange::Unreadable, "Le fichier a changé ou disparu depuis l'ouverture de la confirmation : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::CanonicalPath, "Le fichier a changé depuis la capture (son chemin réel n'est plus le même) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Size, "Le fichier a changé depuis la capture (sa taille a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Modified, "Le fichier a changé depuis la capture (sa date de modification a changé, il a été modifié ou remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::VolumeOrIndex, "Le fichier a changé depuis la capture (ce n'est plus le même fichier sur le disque, il a été remplacé) : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::IndexUnavailable, "Impossible de vérifier que c'est toujours le même fichier depuis la capture : suppression annulée, rien n'a été supprimé"),
+            (IdentityChange::Unreadable, "Le fichier a changé ou disparu depuis la capture : suppression annulée, rien n'a été supprimé"),
         ] {
             assert_eq!(change.message_fr(), fr);
             assert_eq!(change.message_lang(false), fr);
@@ -2208,12 +1751,12 @@ mod tests {
 
     #[test]
     fn erreurs_portees_par_trash_error_dans_la_langue_demandee() {
-        // Échecs fabriqués par verify_outcome/confirm_gone :
+        // Échecs fabriqués par verify_outcome :
         // EN différent du FR, FR inchangé.
         for existence in [Existence::Present, Existence::Unknown] {
-            let fr = confirm_gone(existence).unwrap_err();
-            let fr_lang = confirm_gone_lang(existence, false).unwrap_err();
-            let en = confirm_gone_lang(existence, true).unwrap_err();
+            let fr = verify_outcome(Ok(()), existence).unwrap_err();
+            let fr_lang = verify_outcome_lang(Ok(()), existence, false).unwrap_err();
+            let en = verify_outcome_lang(Ok(()), existence, true).unwrap_err();
             assert_eq!(fr_lang.message(), fr.message());
             assert!(!en.message().is_empty());
             assert_ne!(en.message(), fr.message());
@@ -2232,162 +1775,6 @@ mod tests {
         assert_ne!(en.message(), fr.message());
         assert!(en.message().contains("file not found"), "{}", en.message());
         assert!(matches!(en, TrashError::Refused(_)));
-    }
-
-    #[test]
-    fn confirmation_focus_initial_annuler_entree_espace_annulent() {
-        // Ouverture : Annuler focalisé, Entrée ou Espace
-        // immédiats annulent, jamais de confirmation par
-        // réflexe.
-        for name in ["Return", " "] {
-            let mut confirm = DeleteConfirm::new();
-            assert_eq!(confirm.focus(), DeleteConfirmFocus::Cancel);
-            assert!(!confirm.trash_focused());
-            assert_eq!(
-                confirm.handle_key(DeleteConfirmKey::from_name(name, false, false)),
-                DeleteConfirmOutcome::Cancel,
-                "{name:?} immédiat = annule"
-            );
-        }
-    }
-
-    #[test]
-    fn confirmation_tab_maj_tab_fleches_basculent() {
-        let mut confirm = DeleteConfirm::new();
-        for (name, shift) in
-            [("Tab", false), ("Tab", true), ("Right", false), ("Left", false)]
-        {
-            let before = confirm.focus();
-            assert_eq!(
-                confirm.handle_key(DeleteConfirmKey::from_name(name, shift, false)),
-                DeleteConfirmOutcome::None,
-                "{name} ne ferme pas"
-            );
-            assert_ne!(confirm.focus(), before, "{name} bascule le focus");
-        }
-        // Quatre bascules : retour sur Annuler.
-        assert_eq!(confirm.focus(), DeleteConfirmFocus::Cancel);
-    }
-
-    #[test]
-    fn confirmation_active_le_focalise_echap_annule_toujours() {
-        // Corbeille focalisée : Entrée et Espace confirment.
-        for name in ["Return", " "] {
-            let mut confirm = DeleteConfirm::new();
-            confirm.handle_key(DeleteConfirmKey::Tab { shift: false });
-            assert!(confirm.trash_focused());
-            assert_eq!(
-                confirm.handle_key(DeleteConfirmKey::from_name(name, false, false)),
-                DeleteConfirmOutcome::Confirm,
-                "{name:?} sur le bouton focalisé confirme"
-            );
-        }
-        // Échap annule quel que soit le focus.
-        for focus_trash in [false, true] {
-            let mut confirm = DeleteConfirm::new();
-            if focus_trash {
-                confirm.handle_key(DeleteConfirmKey::Right);
-            }
-            assert_eq!(
-                confirm.handle_key(DeleteConfirmKey::Escape),
-                DeleteConfirmOutcome::Cancel
-            );
-        }
-        // Réouverture après un focus corbeille : reset sûr.
-        let mut confirm = DeleteConfirm::new();
-        confirm.handle_key(DeleteConfirmKey::Right);
-        confirm.reset();
-        assert_eq!(confirm.focus(), DeleteConfirmFocus::Cancel);
-        assert_eq!(
-            confirm.handle_key(DeleteConfirmKey::Activate),
-            DeleteConfirmOutcome::Cancel
-        );
-    }
-
-    #[test]
-    fn confirmation_autres_touches_et_modificateurs_sans_effet() {
-        let mut confirm = DeleteConfirm::new();
-        confirm.handle_key(DeleteConfirmKey::Tab { shift: false });
-        assert!(confirm.trash_focused());
-        // Lettre, flèches verticales : avalées, focus gardé.
-        for name in ["a", "Up", "Down", "Delete", "F1"] {
-            assert_eq!(
-                confirm.handle_key(DeleteConfirmKey::from_name(name, false, false)),
-                DeleteConfirmOutcome::None,
-                "{name}"
-            );
-            assert!(confirm.trash_focused(), "{name} ne déplace pas le focus");
-        }
-        // Ctrl/Alt/Meta + Entrée/Tab/flèche : rien ne se
-        // passe, même corbeille focalisée.
-        for name in ["Return", " ", "Tab", "Left", "Right"] {
-            assert_eq!(
-                DeleteConfirmKey::from_name(name, false, true),
-                DeleteConfirmKey::Other,
-                "modifié {name:?}"
-            );
-        }
-        // Échap reste l'annulation même modifié.
-        assert_eq!(
-            DeleteConfirmKey::from_name("Escape", false, true),
-            DeleteConfirmKey::Escape
-        );
-        assert_eq!(
-            confirm.handle_key(DeleteConfirmKey::from_name("Escape", true, true)),
-            DeleteConfirmOutcome::Cancel
-        );
-    }
-
-    fn paths(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn plan_suivant_milieu_dernier_premier() {
-        let pl = paths(&[r"D:\ep1.mkv", r"D:\ep2.mkv", r"D:\ep3.mkv"]);
-        let plan = plan_after_delete(&pl, r"D:\ep2.mkv");
-        assert_eq!(plan.remaining, paths(&[r"D:\ep1.mkv", r"D:\ep3.mkv"]));
-        assert_eq!(plan.next_index, Some(1));
-        assert_eq!(plan.next_path.as_deref(), Some(r"D:\ep3.mkv"));
-
-        // Dernier supprimé : état vide propre, pas de rebouclage
-        // sur ep1 même s'il reste dans la liste.
-        let plan = plan_after_delete(&pl, r"D:\ep3.mkv");
-        assert_eq!(plan.remaining, paths(&[r"D:\ep1.mkv", r"D:\ep2.mkv"]));
-        assert_eq!(plan.next_index, None);
-        assert_eq!(plan.next_path, None);
-
-        let plan = plan_after_delete(&pl, r"D:\ep1.mkv");
-        assert_eq!(plan.next_index, Some(0));
-        assert_eq!(plan.next_path.as_deref(), Some(r"D:\ep2.mkv"));
-    }
-
-    #[test]
-    fn plan_doublons_casse_et_absent_de_la_liste() {
-        // Doublons du même fichier (casse/séparateurs) :
-        // tous retirés, suivant = premier autre après.
-        let pl = paths(&[r"D:\Film.mkv", r"d:/film.MKV", r"D:\autre.mkv"]);
-        let plan = plan_after_delete(&pl, r"D:\FILM.mkv");
-        assert_eq!(plan.remaining, paths(&[r"D:\autre.mkv"]));
-        assert_eq!(plan.next_index, Some(0));
-
-        // Fichier courant absent de la playlist (divergence) :
-        // liste intacte, aucun suivant inventé, état vide.
-        let pl = paths(&[r"D:\ep1.mkv"]);
-        let plan = plan_after_delete(&pl, r"D:\hors-liste.mkv");
-        assert_eq!(plan.remaining, pl);
-        assert_eq!(plan.next_index, None);
-
-        let plan = plan_after_delete(&[], r"D:\ep1.mkv");
-        assert!(plan.remaining.is_empty());
-        assert_eq!(plan.next_path, None);
-    }
-
-    #[test]
-    fn indice_de_reprise_apres_echec() {
-        let pl = paths(&[r"D:\ep1.mkv", r"D:\ep2.mkv"]);
-        assert_eq!(recovery_index(&pl, r"d:/EP2.mkv"), Some(1));
-        assert_eq!(recovery_index(&pl, r"D:\absent.mkv"), None);
     }
 
     #[test]
@@ -2459,7 +1846,7 @@ mod tests {
         match verify_outcome(Ok(()), Existence::Present) {
             Err(TrashError::Failed(m)) => {
                 assert!(m.contains("toujours présent"), "{m}");
-                assert!(m.contains("inchangés"), "{m}");
+                assert!(m.contains("rien n'a été nettoyé"), "{m}");
             }
             other => panic!("présent après succès = échec : {other:?}"),
         }
@@ -2486,24 +1873,9 @@ mod tests {
             ),
             Err(TrashError::Cancelled("annulé".into()))
         );
-        // Garde avant nettoyage côté appelant.
-        assert_eq!(confirm_gone(Existence::Gone), Ok(()));
-        assert!(confirm_gone(Existence::Present).is_err());
-        assert!(confirm_gone(Existence::Unknown).is_err());
-    }
-
-    #[test]
-    fn reessais_apres_arret_bornes_sous_500_ms() {
-        assert!(retry_pause_budget_ms() <= 500, "{}", retry_pause_budget_ms());
-        assert_eq!(retry_pause_budget_ms(), 450);
-        // Premier réessai immédiat (verrou libéré vite après
-        // stop), pauses ensuite croissantes, nombre d'appels
-        // système borné.
-        assert_eq!(RETRY_DELAYS_AFTER_STOP_MS.first(), Some(&0));
-        assert!(RETRY_DELAYS_AFTER_STOP_MS.len() <= 5);
-        assert!(RETRY_DELAYS_AFTER_STOP_MS
-            .windows(2)
-            .all(|w| w[0] <= w[1]));
+        assert_eq!(verify_outcome(Ok(()), Existence::Gone), Ok(()));
+        assert!(verify_outcome(Ok(()), Existence::Present).is_err());
+        assert!(verify_outcome(Ok(()), Existence::Unknown).is_err());
     }
 
     #[test]
@@ -2537,7 +1909,7 @@ mod tests {
         let long = format!(r"D:\Films\{}.mkv", "a".repeat(260));
         // Corbeille shell Windows : refus explicite.
         assert_eq!(
-            eligibility_inner(true, Some(&long), facts_ok(), true),
+            eligibility_inner(&long, facts_ok(), true),
             Err(DeleteRefusal::PathTooLong)
         );
         let msg = DeleteRefusal::PathTooLong.message_fr();
@@ -2546,12 +1918,12 @@ mod tests {
         assert!(msg.contains("rien n'a été supprimé"), "{msg}");
         assert!(msg.contains("Raccourcissez"), "{msg}");
         // Linux (gio trash) : pas de limite MAX_PATH.
-        assert!(eligibility_inner(true, Some(&long), facts_ok(), false).is_ok());
+        assert!(eligibility_inner(&long, facts_ok(), false).is_ok());
         // Verbatim trop long : même refus, le préfixe ne
         // passe pas l'API shell.
         let verbatim_long = format!(r"\\?\{long}");
         assert_eq!(
-            eligibility_inner(true, Some(&verbatim_long), facts_ok(), true),
+            eligibility_inner(&verbatim_long, facts_ok(), true),
             Err(DeleteRefusal::PathTooLong)
         );
     }
@@ -2561,22 +1933,19 @@ mod tests {
         // Verbatim de lecteur : éligible, candidat sans
         // préfixe (playlist/historique et API shell voient
         // le chemin ordinaire).
-        let c = eligibility_inner(
-            true,
-            Some(r"\\?\D:\Films\a.mkv"),
+        let c = eligibility_inner(r"\\?\D:\Films\a.mkv",
             facts_ok(),
             true,
         )
         .expect("verbatim local éligible");
         assert_eq!(c.path, r"D:\Films\a.mkv");
-        assert_eq!(c.file_name, "a.mkv");
-        let c = eligibility_inner(true, Some("//?/D:/Films/a.mkv"), facts_ok(), true)
+        let c = eligibility_inner("//?/D:/Films/a.mkv", facts_ok(), true)
             .expect("verbatim barres obliques éligible");
         assert_eq!(c.path, "D:/Films/a.mkv");
         // Verbatim UNC = réseau, refusé comme l'UNC ordinaire.
         for unc in [r"\\?\UNC\serveur\partage\a.mkv", "//?/UNC/serveur/partage/a.mkv"] {
             assert_eq!(
-                eligibility_inner(true, Some(unc), facts_ok(), true),
+                eligibility_inner(unc, facts_ok(), true),
                 Err(DeleteRefusal::NetworkPath),
                 "{unc}"
             );
@@ -2690,15 +2059,12 @@ mod tests {
         std::fs::set_permissions(&file, permissions).unwrap();
         let facts = file_facts(&file);
         assert!(facts.exists && facts.is_file && facts.readonly);
-        let candidate = eligibility(
-            true,
-            Some(&file.to_string_lossy()),
+        let candidate = eligibility_history(
+            &file.to_string_lossy(),
             facts,
         )
-        .expect("lecture seule réelle éligible");
-        assert!(candidate.readonly);
-        assert!(confirmation_message(&candidate.file_name, candidate.readonly)
-            .contains("en lecture seule"));
+        .expect("lecture seule réelle éligible, jamais forcée");
+        assert_eq!(candidate.path, file.to_string_lossy());
         assert_eq!(std::fs::read(&file).unwrap(), b"x");
         // Attribut retiré par le test seul (jamais par le
         // code de corbeille) pour pouvoir nettoyer, y

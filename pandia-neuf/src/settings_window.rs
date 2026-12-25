@@ -93,6 +93,23 @@ pub fn check_updates_now_label(lang_en: bool) -> &'static str {
     if lang_en { "Check now" } else { "Vérifier maintenant" }
 }
 
+/// Ligne d'action yt-dlp façon Nami : page Vidéo en
+/// ligne, statut version/chemin puis bouton
+/// « Télécharger / mettre à jour yt-dlp » et
+/// progression, avant le choix Qualité. Pas un champ
+/// du modèle : aucun réglage stocké.
+pub const YTDLP_INSTALL_ID: &str = "network.ytdlp_install";
+
+/// Libellé du bouton : « Download / update yt-dlp »
+/// chez Nami, français Pandia sinon.
+pub fn ytdlp_install_label(lang_en: bool) -> &'static str {
+    if lang_en {
+        "Download / update yt-dlp"
+    } else {
+        "Télécharger / mettre à jour yt-dlp"
+    }
+}
+
 pub const BROWSE_FOLDER_FIELD_IDS: [&str; 2] = [
     "general.update_folder",
     "general.screenshot_folder",
@@ -531,6 +548,17 @@ pub fn settings_display_rows_lang(
             section_title,
         ));
         for field in &section.fields {
+            // Statut + bouton yt-dlp façon Nami, juste
+            // avant le choix Qualité, et nulle part
+            // ailleurs.
+            if field.id == "network.ytdl_quality" {
+                rows.push(SettingsDisplayRow::field(
+                    YTDLP_INSTALL_ID,
+                    page_index,
+                    page_title,
+                    section_title,
+                ));
+            }
             rows.push(SettingsDisplayRow::field(
                 field.id,
                 page_index,
@@ -979,6 +1007,31 @@ mod tests {
         assert_eq!(check_updates_now_label(false),
                    "Vérifier maintenant");
         assert_eq!(check_updates_now_label(true), "Check now");
+    }
+
+    #[test]
+    fn ytdlp_avant_qualite_page_video_en_ligne() {
+        // Façon Nami : statut + bouton yt-dlp avant le
+        // choix Qualité, page Vidéo en ligne seule,
+        // jamais un champ du modèle.
+        let prefs = Preferences::new();
+        assert!(prefs.field(YTDLP_INSTALL_ID).is_none());
+        let page = prefs.pages.iter()
+            .position(|p| p.id == "network").expect("page réseau");
+        let rows = settings_display_rows(&prefs, page);
+        let ids = field_ids(&rows);
+        assert_eq!(ids, [YTDLP_INSTALL_ID, "network.ytdl_quality"]);
+        for other in 0..prefs.pages.len() {
+            if other != page {
+                assert!(!field_ids(
+                    &settings_display_rows(&prefs, other))
+                    .contains(&YTDLP_INSTALL_ID));
+            }
+        }
+        assert_eq!(ytdlp_install_label(false),
+                   "Télécharger / mettre à jour yt-dlp");
+        assert_eq!(ytdlp_install_label(true),
+                   "Download / update yt-dlp");
     }
 
     #[test]

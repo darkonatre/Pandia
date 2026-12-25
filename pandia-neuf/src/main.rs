@@ -772,10 +772,10 @@ fn panel_row(label: String, accessible_label: String,
 /// leurs valeurs exactes sans suffixe pour le champ noir
 /// de chaque colonne et les étiquettes de fréquences.
 /// Remplace les dix anciennes lignes horizontales ; les
-/// rappels de bande gardent leurs indices 3+bande pour
+/// rappels de bande gardent leurs indices 4+bande pour
 /// `apply_quick_slider`, `quick_slider_value` et le
 /// champ numérique, la réinitialisation devient la
-/// ligne 4 du panneau Audio.
+/// ligne 5 du panneau Audio.
 fn panel_equalizer(gains: [f64; 10], user: &[pandia_neuf::equalizer::EqUserPreset], lang_en: bool) -> PanelRow {
     use pandia_neuf::equalizer as eq;
     let gains = eq::sanitize_gains(gains);
@@ -2758,11 +2758,11 @@ fn apply_equalizer_gains(
 }
 
 /// Décode une action égaliseur du panneau rapide Audio
-/// (indices des lignes : 2 préréglage, 3 bloc vertical,
-/// 4 réinitialiser, 5 enregistrer un profil utilisateur,
-/// 6 supprimer le profil courant ; `delta` = sens du pas, clic de
+/// (indices des lignes : 3 préréglage, 4 bloc vertical,
+/// 5 réinitialiser, 6 enregistrer un profil utilisateur,
+/// 7 supprimer le profil courant ; `delta` = sens du pas, clic de
 /// ligne = +1). Les bandes passent par les rappels
-/// 3+bande de `apply_quick_slider`, jamais par le clic
+/// 4+bande de `apply_quick_slider`, jamais par le clic
 /// de la ligne bloc. `None` hors égaliseur.
 fn equalizer_panel_action(
     prefs: &Rc<RefCell<Preferences>>,
@@ -2773,7 +2773,7 @@ fn equalizer_panel_action(
     use pandia_neuf::equalizer as eq;
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
     match idx {
-        2 => {
+        3 => {
             let user = prefs.borrow().equalizer_user_presets.clone();
             gains = eq::cycle_preset_with_user(gains, &user, delta);
             let notice = format!(
@@ -2783,7 +2783,7 @@ fn equalizer_panel_action(
             );
             Some((gains, Some(notice)))
         }
-        4 => Some((
+        5 => Some((
             [0.0; 10],
             Some(if lang_en {
                 "Equalizer reset to flat".into()
@@ -2794,7 +2794,7 @@ fn equalizer_panel_action(
         // Enregistrer le réglage courant comme profil
         // utilisateur : gains inchangés, la persistance
         // de l'appelant écrit aussi la liste des profils.
-        5 => {
+        6 => {
             let saved = {
                 let mut pr = prefs.borrow_mut();
                 let mut next = pr.equalizer_user_preset_next;
@@ -2827,7 +2827,7 @@ fn equalizer_panel_action(
         // Supprimer le profil utilisateur courant : le
         // son entendu ne change pas, seul le nom sort
         // du parcours des préréglages.
-        6 => {
+        7 => {
             let deleted = eq::delete_user_preset(
                 &mut prefs.borrow_mut().equalizer_user_presets,
                 gains,
@@ -2855,7 +2855,7 @@ fn equalizer_panel_action(
 }
 
 /// Pose absolue d'une bande d'égaliseur depuis le
-/// curseur glissant (indices 3..12, valeur déjà arrondie
+/// curseur glissant (indices 4..13, valeur déjà arrondie
 /// au décibel par l'interface, rebornée ici). `None`
 /// hors bandes. Aucune notice : la valeur se lit dans la
 /// ligne et chez Narrator, pas en OSD à chaque décibel.
@@ -2865,11 +2865,11 @@ fn equalizer_panel_set(
     value: f64,
 ) -> Option<[f64; 10]> {
     use pandia_neuf::equalizer as eq;
-    if !(3..=12).contains(&idx) {
+    if !(4..=13).contains(&idx) {
         return None;
     }
     let mut gains = eq::sanitize_gains(prefs.borrow().equalizer_gains);
-    eq::set_band(&mut gains, idx - 3, value.round())?;
+    eq::set_band(&mut gains, idx - 4, value.round())?;
     Some(gains)
 }
 
@@ -2877,7 +2877,7 @@ fn equalizer_panel_set(
 /// rapide (glisser, Narrator SetValue) ou son pas
 /// Narrator converti en pose par l'appelant. Onglets :
 /// 1 Vidéo indices 5..9 ajustements -100..100, 2 Audio
-/// indice 0 délai -10..10 s au dixième et indices 3..12
+/// indice 0 délai -10..10 s au dixième et indices 4..13
 /// bandes d'égaliseur -12..12 dB, 3 Sous-titres indice 0
 /// taille 50..200 %, indice 1 délai au dixième et
 /// indices 2 et 4 positions 0..100.
@@ -3079,11 +3079,11 @@ fn quick_slider_value(
             q.audio_delay_secs(),
             pandia_neuf::panels::DELAY_NARRATOR_STEP_SECS,
         )),
-        2 if (3..=12).contains(&idx) => {
+        2 if (4..=13).contains(&idx) => {
             let gains = pandia_neuf::equalizer::sanitize_gains(
                 prefs.borrow().equalizer_gains,
             );
-            Some((gains[idx - 3], 1.0))
+            Some((gains[idx - 4], 1.0))
         }
         3 => match idx {
             0 => Some((
@@ -4506,18 +4506,9 @@ fn playlist_entries(pl: &Playlist) -> Vec<MpvEntry> {
         .collect()
 }
 
-/// Entrées libmpv pour des chemins déjà calculés
-/// (corbeille : restants, reprise) : les chemins tels
-/// quels, dans l'ordre donné.
-fn entries_for_paths(_pl: &Playlist, paths: &[String]) -> Vec<MpvEntry> {
-    paths.to_vec()
-}
-
 /// Reconstruit la playlist libmpv en miroir exact de
 /// `entries`, puis joue `play_index` si demandé (sinon
-/// rien ne joue : état vide, liste conservée). Sert après une
-/// mise à la corbeille (élément suivant) et pour la reprise
-/// après échec (même film, même place). Si l'ajout de
+/// rien ne joue : état vide, liste conservée). Si l'ajout de
 /// l'élément à jouer échoue, repli `loadfile replace` sur
 /// lui : le bon film joue, même si le miroir est dégradé.
 /// `Err` = message affichable, jamais un silence.
@@ -7086,7 +7077,6 @@ fn sync_media_keys(
 /// dans `ModalState`, pas dans chaque liste recopiée.
 fn modal_state(app: &App) -> pandia_neuf::launch::ModalState {
     pandia_neuf::launch::ModalState {
-        delete: app.get_delete_open(),
         text_edit: app.get_text_edit_open(),
         url: app.get_url_open(),
     }
@@ -7356,6 +7346,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // panneau Historique (état pur history.rs, Copy en Cell
     // comme le verrou d'aspect) : désarmée à la fermeture
     // ou au changement de panneau et après le délai.
+    // Périphérique de sortie façon Nami : liste et
+    // courant libmpv partagés entre événements, ligne
+    // des réglages rapides Audio et clic de cycle.
+    let audio_device_state = Rc::new(RefCell::new(
+        pandia_neuf::audio_devices::AudioDeviceUiState::default()));
     let history_clear_confirm: Rc<
         std::cell::Cell<pandia_neuf::history::ClearConfirm>,
     > = Rc::new(std::cell::Cell::new(
@@ -7415,6 +7410,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     >>> = Rc::new(RefCell::new(Vec::new()));
     let text_edit_from_settings =
         Rc::new(std::cell::Cell::new(false));
+    // Vidéo en ligne façon Nami : état yt-dlp partagé
+    // (statut en cache, progression du téléchargement),
+    // version sondée en arrière-plan au démarrage,
+    // jamais par rafraîchissement.
+    let ytdlp_state = Arc::new(Mutex::new(
+        pandia_neuf::ytdlp::YtdlpUiState::default()));
+    {
+        let state = ytdlp_state.clone();
+        std::thread::spawn(move || {
+            let version = pandia_neuf::ytdlp::installed_version();
+            if let Ok(mut st) = state.lock() {
+                st.version = version;
+                st.probed = true;
+                st.dirty = true;
+            }
+        });
+    }
     // Éditeur de raccourcis façon Nami : modèle
     // input.conf chargé au démarrage pour le dispatch
     // clavier, rechargé à l'ouverture de l'éditeur.
@@ -7482,23 +7494,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // position armée pour le média suivant.
     let pending_resume: Rc<RefCell<Option<pandia_neuf::resume::PendingResume>>> =
         Rc::new(RefCell::new(None));
-    // Suppression en attente de confirmation (candidat et
-    // identité du fichier figés à l'ouverture de la modale,
-    // revérifiés à la confirmation : fichier en cours
-    // changé, ou fichier remplacé/modifié au même chemin
-    // pendant la modale = annulation, rien n'est supprimé).
-    let pending_delete: Rc<RefCell<Option<(
-        pandia_neuf::trash::DeleteCandidate,
-        pandia_neuf::trash::FileIdentity,
-        bool,
-    )>>> = Rc::new(RefCell::new(None));
-    // Focus clavier de la confirmation corbeille (état pur
-    // trash.rs) : Annuler à chaque ouverture, basculé par
-    // Tab/Maj+Tab/flèches, affiché par l'anneau monochrome.
-    let delete_confirm: Rc<std::cell::Cell<pandia_neuf::trash::DeleteConfirm>> =
-        Rc::new(std::cell::Cell::new(
-            pandia_neuf::trash::DeleteConfirm::new(),
-        ));
     // Notice à afficher au prochain FileLoaded à la place
     // de « Reprise à… » (échec de corbeille puis reprise :
     // la raison de l'échec ne doit pas être écrasée).
@@ -8367,6 +8362,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let always_on_top_timer = always_on_top.clone();
         let player_aspect_timer = player.clone();
         let history_clear_timer = history_clear_confirm.clone();
+        let audio_device_timer = audio_device_state.clone();
         let inspector_open_timer = inspector_window_open.clone();
         let inspector_window_timer = inspector_window.as_weak();
         let inspector_query_timer = inspector_query.clone();
@@ -8938,12 +8934,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             eprintln!("[pandia-neuf] frame-drop-count={d}");
                         }
                     }
-                    // Périphériques audio : le menu plat ne
-                    // les liste plus (absents de Nami), le
-                    // choix vit aux réglages rapides, relu à
-                    // l'ouverture ; aucun rafraîchissement.
-                    PlayerEvent::AudioDeviceChanged(_)
-                    | PlayerEvent::AudioDeviceListChanged(_) => {}
+                    // Périphériques audio façon Nami : le
+                    // choix vit aux réglages rapides Audio ;
+                    // liste et courant suivis en direct,
+                    // republication par la minuterie
+                    // d'interface si le panneau est ouvert.
+                    PlayerEvent::AudioDeviceChanged(current) => {
+                        let mut st =
+                            audio_device_timer.borrow_mut();
+                        if st.current != current {
+                            st.current = current;
+                            st.dirty = true;
+                        }
+                    }
+                    PlayerEvent::AudioDeviceListChanged(list) => {
+                        if let Some(maps) = list {
+                            let devices =
+                                pandia_neuf::audio_devices::parse_audio_devices(&maps);
+                            let mut st =
+                                audio_device_timer.borrow_mut();
+                            if st.devices != devices {
+                                st.devices = devices;
+                                st.dirty = true;
+                            }
+                        }
+                    }
                 }
             }
             // Choix de pistes du fichier chargé : après le
@@ -9718,7 +9733,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if has_media && !paused && !app.get_seek_hover_visible()
                 && !app.get_menu_open() && !any_panel_open(&app)
                 && !app.get_url_open() && !app.get_text_edit_open()
-                && !app.get_delete_open()
                 && Instant::now() > deadline {
                 app.set_osc_visible(false);
             } else if has_media {
@@ -10871,6 +10885,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let prefs = prefs.clone(); let history = history.clone();
         let chapters = chapters.clone(); let player = player.clone();
         let history_clear_confirm = history_clear_confirm.clone();
+        let audio_device_state = audio_device_state.clone();
         let history_row_map = history_row_map.clone();
         let playlist_row_map = playlist_row_map.clone();
         let playlist_query = playlist_query.clone();
@@ -10880,6 +10895,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_sidebar_selection =
             history_sidebar_selection.clone();
         let settings_window_open = settings_window_open.clone();
+        let ytdlp_state = ytdlp_state.clone();
         let settings_page = settings_page.clone();
         let settings_row_map = settings_row_map.clone();
         let weak_settings_window = settings_window.as_weak();
@@ -10991,6 +11007,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     header.clone(), header.clone(),
                                     String::new(), String::new(),
                                     1, false, false, true, false);
+                            }
+                            // Ligne yt-dlp façon Nami
+                            // (kind 10) : statut 12,
+                            // bouton, progression 160
+                            // pendant le téléchargement,
+                            // aucun champ du modèle.
+                            if row.field_id.as_deref() == Some(
+                                pandia_neuf::settings_window::YTDLP_INSTALL_ID)
+                            {
+                                let label =
+                                    pandia_neuf::settings_window::ytdlp_install_label(en);
+                                let (status, downloading, progress) = {
+                                    let st = ytdlp_state.lock()
+                                        .unwrap_or_else(|e| e.into_inner());
+                                    (st.status(en), st.downloading,
+                                     st.progress)
+                                };
+                                let mut row = panel_row(
+                                    label.to_string(),
+                                    format!("{label}. {status}"),
+                                    status.clone(),
+                                    status,
+                                    10, false, false, false,
+                                    !downloading);
+                                row.step_value = if downloading {
+                                    progress
+                                } else {
+                                    -1.0
+                                };
+                                return row;
                             }
                             // Ligne d'action « Vérifier
                             // maintenant » façon Nami
@@ -11758,9 +11804,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             // 10 bandes verticales ±12 dB au
                             // pas de 1 dB, réinitialisation à
                             // plat. Lignes : 0 délai, 1 volume,
-                            // 2 préréglage, 3 bloc vertical,
-                            // 4 réinitialiser ; rappels de
-                            // bande 3+bande inchangés pour
+                            // 2 périphérique de sortie façon
+                            // Nami, 3 préréglage, 4 bloc
+                            // vertical, 5 réinitialiser ;
+                            // rappels de bande 4+bande
                             // glisser, molette, clavier,
                             // Narrator et champ numérique.
                             use pandia_neuf::equalizer as eq;
@@ -11797,6 +11844,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 " s", true),
                             panel_value(format!("Volume{} {} %", if lang_en { "" } else { " :" }, app.get_volume() as i32),
                                 "Volume", format!("{} %", app.get_volume() as i32), 4),
+                            // Périphérique de sortie façon
+                            // Nami, sous le volume : choix
+                            // courant relu des événements
+                            // libmpv, clic = suivant dans la
+                            // liste (Auto d'abord), appliqué
+                            // et persisté par le moteur
+                            // vérifié existant.
+                            {
+                                let st = audio_device_state.borrow();
+                                let label =
+                                    pandia_neuf::audio_devices::display_label(
+                                        st.current.as_deref(),
+                                        &st.devices, lang_en);
+                                panel_value(
+                                    if lang_en {
+                                        format!("Output device: {label}")
+                                    } else {
+                                        format!("Périphérique de sortie : {label}")
+                                    },
+                                    if lang_en {
+                                        "Output device"
+                                    } else {
+                                        "Périphérique de sortie"
+                                    },
+                                    label, 3)
+                            },
                             panel_stepper(
                                 if lang_en {
                                     format!("Equalizer preset: {preset_name}")
@@ -12124,6 +12197,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 panels.playlist_open && app.get_playlist_tab() == 2);
         })
     };
+    // Minuterie yt-dlp : consomme les drapeaux du
+    // thread de téléchargement (progression, fin),
+    // republie les Réglages et branche le moteur sur la
+    // copie fraîchement vérifiée, sans redémarrage.
+    let ytdlp_timer = slint::Timer::default();
+    {
+        let state = ytdlp_state.clone();
+        let audio_state = audio_device_state.clone();
+        let refresh = refresh_panel.clone();
+        let player = player.clone();
+        let prefs = prefs.clone();
+        ytdlp_timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_millis(100),
+            move || {
+                let (dirty, installed) = {
+                    let Ok(mut st) = state.lock() else { return };
+                    let out = (st.dirty, st.just_installed);
+                    st.dirty = false;
+                    st.just_installed = false;
+                    out
+                };
+                if installed {
+                    if let Some(m) = player.borrow().as_ref() {
+                        m.set_string("ytdl", "yes");
+                        m.set_string(
+                            "script-opts",
+                            &pandia_neuf::ytdlp::script_opts_value(
+                                &pandia_neuf::ytdlp::exe_path()));
+                        for (k, v) in prefs.borrow().mpv_properties() {
+                            if k == "ytdl-format" {
+                                m.set_string(&k, &v);
+                            }
+                        }
+                    }
+                }
+                let audio_dirty = {
+                    let mut st = audio_state.borrow_mut();
+                    let out = st.dirty;
+                    st.dirty = false;
+                    out
+                };
+                if dirty || installed || audio_dirty {
+                    refresh();
+                }
+            },
+        );
+    }
     // Ouverture de la fenêtre Réglages séparée Nami :
     // page demandée, géométrie gardée restaurée à la
     // première ouverture, focus contenu.
@@ -12619,6 +12740,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let osc_delay_ms = osc_delay_ms.clone();
             let shortcuts = shortcuts.clone();
             let editing_field = editing_field.clone();
+            let ytdlp_state = ytdlp_state.clone();
             let text_from_settings = text_from_settings.clone();
             let refresh = refresh.clone();
             let quick = quick.clone();
@@ -12630,6 +12752,69 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .and_then(|row| row.field_id.clone()) else {
                     return;
                 };
+                // Bouton yt-dlp façon Nami : téléchargement
+                // officiel vérifié en arrière-plan, un seul
+                // à la fois, progression par l'état partagé.
+                if field_id
+                    == pandia_neuf::settings_window::YTDLP_INSTALL_ID
+                {
+                    let lang_en = app.get_lang_en();
+                    {
+                        let mut st = ytdlp_state.lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        if st.downloading {
+                            return;
+                        }
+                        st.downloading = true;
+                        st.progress = 0.0;
+                        st.error = None;
+                        st.dirty = true;
+                    }
+                    refresh();
+                    let state = ytdlp_state.clone();
+                    std::thread::spawn(move || {
+                        let progress_state = state.clone();
+                        let mut last = -1.0f32;
+                        let outcome =
+                            pandia_neuf::ytdlp::install_or_update(
+                                lang_en,
+                                &mut |value| {
+                                    if (value - last).abs() < 0.01
+                                        && value < 1.0
+                                    {
+                                        return;
+                                    }
+                                    last = value;
+                                    if let Ok(mut st) =
+                                        progress_state.lock()
+                                    {
+                                        st.progress = value;
+                                        st.dirty = true;
+                                    }
+                                },
+                            );
+                        if let Ok(mut st) = state.lock() {
+                            st.downloading = false;
+                            st.progress = 0.0;
+                            st.dirty = true;
+                            match outcome {
+                                Ok(version) => {
+                                    st.version =
+                                        (!version.is_empty())
+                                            .then_some(version);
+                                    st.probed = true;
+                                    st.error = None;
+                                    st.just_installed = true;
+                                }
+                                Err(e) => {
+                                    st.error = Some(e);
+                                    st.error_lang_en = lang_en;
+                                }
+                            }
+                        }
+                    });
+                    return;
+                }
                 // Bouton « Vérifier maintenant » façon
                 // Nami : même geste manuel que l'entrée
                 // de menu, aucun moteur dupliqué, aucune
@@ -14933,6 +15118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let history_sidebar_selection =
             history_sidebar_selection.clone();
         let playlist_row_map_panel = playlist_row_map.clone();
+        let audio_device_panel = audio_device_state.clone();
         let state_panel = state.clone();
         let music_panel = music_mode.clone();
         let aspect_lock_panel = aspect_lock.clone();
@@ -15165,12 +15351,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 10=>{ { let v=q.hue()+10; q.set_hue(v); }; } _=>{ q.reset_adjustments(); } }
                             let props=q.to_mpv_properties(); drop(q); if let Some(m)=player.borrow().as_ref() { for (k,v) in props { m.set_string(k,&v); } } } }
                 (2, 2) => {
-                            // Égaliseur (2 préréglage, 3 bloc
+                            // Périphérique de sortie façon
+                            // Nami (ligne 2) : clic = choix
+                            // suivant, moteur vérifié avec
+                            // retour arrière et persistance.
+                            if idx == 2 {
+                                let (name, label) = {
+                                    let st =
+                                        audio_device_panel.borrow();
+                                    pandia_neuf::audio_devices::next_device(
+                                        st.current.as_deref(),
+                                        &st.devices,
+                                        app.get_lang_en())
+                                };
+                                apply_audio_device(
+                                    &app, &player, &prefs,
+                                    &name, &label);
+                            // Égaliseur (3 préréglage, 4 bloc
                             // vertical inerte au clic de ligne,
-                            // 4 réinitialiser) : clic = pas +1
+                            // 5 réinitialiser) : clic = pas +1
                             // du préréglage ou réinitialisation,
                             // bandes par leurs colonnes.
-                            if let Some((gains, notice)) =
+                            } else if let Some((gains, notice)) =
                                 equalizer_panel_action(&prefs, idx, 1, app.get_lang_en())
                             {
                                 apply_equalizer_gains(
@@ -15259,7 +15461,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let tab = app.get_settings_tab();
             // Préréglage égaliseur : boutons −/+ seuls,
             // parcours des 22 préréglages comme avant.
-            if tab == 2 && idx == 2 {
+            if tab == 2 && idx == 3 {
                 if let Some((gains, notice)) =
                     equalizer_panel_action(&prefs, idx, delta.signum(), app.get_lang_en())
                 {
@@ -15547,8 +15749,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let context_anchor = context_anchor.clone();
         app.on_video_context_menu(move |x, y| {
             let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_delete_open()
-                || app.get_text_edit_open()
+            let modal_open = app.get_text_edit_open()
                 || app.get_url_open();
             if !pandia_neuf::context_menu::should_open_context(
                 modal_open)
@@ -15583,8 +15784,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let refresh_panel = refresh_panel.clone();
         app.on_row_context_menu(move |index, x, y| {
             let Some(app) = weak.upgrade() else { return };
-            let modal_open = app.get_delete_open()
-                || app.get_text_edit_open()
+            let modal_open = app.get_text_edit_open()
                 || app.get_url_open();
             let Some(kind) =
                 pandia_neuf::context_menu::should_open_row_context(
@@ -16293,461 +16493,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
     };
 
-    // Confirmation corbeille : annulation sans aucun effet
-    // (le candidat figé est simplement oublié, la lecture
-    // n'a jamais été touchée).
-    {
-        let weak = app.as_weak();
-        let pending_delete = pending_delete.clone();
-        app.on_delete_cancelled(move || {
-            *pending_delete.borrow_mut() = None;
-            if let Some(app) = weak.upgrade() {
-                app.set_notice(video_notice(
-                    "Suppression annulée",
-                    "Deletion cancelled",
-                    app.get_lang_en()).into());
-            }
-        });
-    }
-    // Clavier de la confirmation (logique pure trash.rs) :
-    // l'interface nomme la touche, ici on applique l'état
-    // et on republie le focus pour l'anneau monochrome. Rendu :
-    // 0 rester ouvert, 1 annuler, 2 confirmer — la fermeture
-    // et les callbacks annulé/confirmé restent côté
-    // interface, comme pour le clic (inchangé).
-    {
-        let weak = app.as_weak();
-        let delete_confirm = delete_confirm.clone();
-        app.on_delete_key(move |name, shift, modified| {
-            let Some(app) = weak.upgrade() else { return 0 };
-            if !app.get_delete_open() {
-                return 0;
-            }
-            use pandia_neuf::trash::{
-                DeleteConfirmKey, DeleteConfirmOutcome,
-            };
-            let mut confirm = delete_confirm.get();
-            let outcome = confirm.handle_key(DeleteConfirmKey::from_name(
-                &name, shift, modified,
-            ));
-            delete_confirm.set(confirm);
-            app.set_delete_focus_trash(confirm.trash_focused());
-            match outcome {
-                DeleteConfirmOutcome::None => 0,
-                DeleteConfirmOutcome::Cancel => 1,
-                DeleteConfirmOutcome::Confirm => 2,
-            }
-        });
-    }
-    {
-        let weak = app.as_weak();
-        let player = player.clone(); let state = state.clone();
-        let playlist = playlist.clone(); let history = history.clone();
-        let current_path = current_path.clone(); let track_store = track_store.clone();
-        let chapters = chapters.clone(); let refresh = refresh_panel.clone();
-        let pending_delete = pending_delete.clone();
-        let pending_resume = pending_resume.clone();
-        let pending_notice = pending_notice.clone();
-        let pending_drop_subtitles = pending_drop_subtitles.clone();
-        let music_trash = music_mode.clone();
-        let always_on_top_trash = always_on_top.clone();
-        let aspect_lock_trash = aspect_lock.clone();
-        app.on_delete_confirmed(move || {
-            let Some(app) = weak.upgrade() else { return };
-            let Some((candidate, identity, from_history)) =
-                pending_delete.borrow_mut().take() else { return };
-            use pandia_neuf::trash::{
-                eligibility, file_facts, move_to_trash_verified_lang,
-                TrashError,
-            };
-            let lang_en = app.get_lang_en();
-            // Revérification complète : le fichier en cours a
-            // pu changer pendant la confirmation (fin du film,
-            // dépôt…) — dans ce cas on annule, on ne supprime
-            // jamais un autre fichier que celui nommé.
-            let cur = current_path.borrow().clone();
-            let is_current = !cur.is_empty()
-                && pandia_neuf::launch::dedup_key(&cur)
-                    == pandia_neuf::launch::dedup_key(&candidate.path);
-            if !from_history && !is_current {
-                app.set_notice(video_notice(
-                    "Le fichier en cours a changé : suppression annulée, rien n'a été supprimé",
-                    "The current file has changed: deletion cancelled, nothing was deleted",
-                    app.get_lang_en()).into());
-                return;
-            }
-            if from_history && !is_current {
-                // Corbeille historique d'un fichier pas en
-                // cours (cahier §4) : éligibilité fraîche,
-                // un seul essai sans jamais arrêter le film
-                // actuel, nettoyage seulement après
-                // disparition prouvée. Échec = listes et
-                // lecture intactes, raison dite.
-                if let Err(refusal) =
-                    pandia_neuf::trash::history_candidate(&candidate.path)
-                {
-                    app.set_notice(refusal.message_lang(lang_en).into());
-                    return;
-                }
-                let outcome = move_to_trash_verified_lang(
-                    std::path::Path::new(&candidate.path), &identity,
-                    lang_en,
-                ).and_then(|()| {
-                    pandia_neuf::trash::confirm_gone_lang(
-                        pandia_neuf::trash::probe_existence(
-                            std::path::Path::new(&candidate.path),
-                        ),
-                        lang_en,
-                    )
-                });
-                if let Err(e) = outcome {
-                    app.set_notice(
-                        format!("{} {}", e.message(), video_notice(
-                            "Lecture inchangée.",
-                            "Playback unchanged.", lang_en)).into(),
-                    );
-                    return;
-                }
-                // Playlist : retraits synchronisés relus
-                // (courant épargné, lecture jamais coupée).
-                // Sync refusée/divergente = modèle gardé tel
-                // quel et dit, jamais un modèle faux.
-                let key = pandia_neuf::launch::dedup_key(&candidate.path);
-                let (before, indices, current, has_media, paused) = {
-                    let pl = playlist.borrow();
-                    let before = playlist_paths(&pl);
-                    let indices: Vec<usize> = before.iter().enumerate()
-                        .filter(|(_, path)| {
-                            pandia_neuf::launch::dedup_key(path) == key
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    let s = state.borrow();
-                    (before, indices, pl.current_index(),
-                     s.has_media, s.paused)
-                };
-                let mut sync_note = String::new();
-                if !indices.is_empty() {
-                    let target: Vec<String> = before.iter().enumerate()
-                        .filter(|(i, _)| !indices.contains(i))
-                        .map(|(_, path)| path.clone())
-                        .collect();
-                    match sync_playlist_removal_multi(
-                        &player, &before, &target, &indices,
-                        current, has_media, paused, None)
-                    {
-                        PlaylistSync::Applied => {
-                            playlist.borrow_mut().remove_matching(|it| {
-                                pandia_neuf::launch::dedup_key(
-                                    &it.path.to_string_lossy()) == key
-                            });
-                        }
-                        PlaylistSync::Refused(message)
-                        | PlaylistSync::Diverged(_, _, message) => {
-                            sync_note = if lang_en {
-                                format!(" · player playlist not synced: {}",
-                                    playlist_reason_lang(&message, true))
-                            } else {
-                                format!(" · playlist du lecteur non synchronisée : {message}")
-                            };
-                        }
-                    }
-                }
-                let hist_snapshot = {
-                    let mut h = history.borrow_mut();
-                    h.remove_path(&candidate.path);
-                    h.clone()
-                };
-                let hist_ok = hist_snapshot.save_to(&History::file());
-                let tracks_snapshot = {
-                    let mut store = track_store.borrow_mut();
-                    store.remove(&candidate.path);
-                    store.clone()
-                };
-                let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
-                refresh();
-                let mut notice = if lang_en {
-                    format!("“{}” moved to trash", candidate.file_name)
-                } else {
-                    format!("« {} » mis à la corbeille", candidate.file_name)
-                };
-                notice.push_str(&sync_note);
-                if hist_ok.is_err() || tracks_ok.is_err() {
-                    eprintln!("[pandia-neuf] corbeille historique : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
-                    notice.push_str(video_notice(
-                        " · nettoyage de l'historique non sauvegardé",
-                        " · history cleanup not saved", lang_en));
-                }
-                app.set_notice(notice.into());
-                return;
-            }
-            let has_media = state.borrow().has_media;
-            // Éligibilité fraîche exigée, mais le candidat
-            // d'origine reste l'autorité (chemin nommé dans
-            // la modale + identité capturée à l'ouverture) :
-            // move_to_trash_verified revérifiera cette
-            // identité juste avant chaque tentative.
-            match eligibility(
-                has_media,
-                Some(&cur),
-                file_facts(std::path::Path::new(&cur)),
-            ) {
-                Ok(_) => {}
-                Err(refusal) => {
-                    app.set_notice(refusal.message_lang(lang_en).into());
-                    return;
-                }
-            }
-            // Instantanés possédés avant tout appel système :
-            // aucun emprunt ne traverse la corbeille.
-            let (position, was_paused) = {
-                let s = state.borrow();
-                (s.position_s, s.paused)
-            };
-            let playlist_paths: Vec<String> = playlist.borrow().items().iter()
-                .map(|it| it.path.to_string_lossy().into_owned()).collect();
-            let plan = pandia_neuf::trash::plan_after_delete(
-                &playlist_paths, &candidate.path);
-            // Ordre sûr, en trois temps :
-            // 1. essai sans couper la lecture (si le fichier
-            //    n'est pas verrouillé en suppression, tout se
-            //    fait sans interruption) ;
-            // 2. échec seulement : arrêt pour libérer le
-            //    verrou Windows, puis réessais courts bornés
-            //    (pauses totalisant 450 ms, premier immédiat :
-            //    le verrou se libère vite après stop, au-delà
-            //    ce n'est presque plus libmpv et l'interface
-            //    ne doit pas rester figée) ;
-            // 3. échec persistant : reprise du même film à la
-            //    même place, raison affichée — on ne perd pas
-            //    la lecture pour une corbeille refusée.
-            // Refus et annulation système ne coupent rien —
-            // identité changée pendant la modale comprise
-            // (fichier remplacé/modifié au même chemin :
-            // move_to_trash_verified refuse avant tout appel
-            // système, notice claire, lecture intacte).
-            // move_to_trash_verified ne rend un succès que
-            // fichier prouvé disparu (verify_outcome) : un
-            // succès annoncé avec le fichier encore là
-            // arrive ici en échec et suit le même chemin
-            // arrêt/réessais puis reprise, sans nettoyage.
-            let outcome = match move_to_trash_verified_lang(
-                std::path::Path::new(&candidate.path), &identity,
-                lang_en,
-            ) {
-                Ok(()) => Ok(()),
-                Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
-                    app.set_notice(
-                        format!("{} {}", e.message(), video_notice(
-                            "Lecture inchangée.",
-                            "Playback unchanged.", lang_en)).into(),
-                    );
-                    return;
-                }
-                Err(first) => {
-                    if let Some(m) = player.borrow().as_ref() {
-                        m.command(&["stop"]);
-                    }
-                    let mut last = Err(first);
-                    for delay_ms in
-                        pandia_neuf::trash::RETRY_DELAYS_AFTER_STOP_MS
-                    {
-                        if *delay_ms > 0 {
-                            std::thread::sleep(
-                                std::time::Duration::from_millis(*delay_ms),
-                            );
-                        }
-                        // Identité revérifiée avant chaque
-                        // réessai aussi : un remplacement
-                        // pendant les pauses n'est pas
-                        // supprimé (refus, reprise ci-dessous).
-                        match move_to_trash_verified_lang(
-                            std::path::Path::new(&candidate.path), &identity,
-                            lang_en,
-                        ) {
-                            Ok(()) => { last = Ok(()); break; }
-                            Err(e @ (TrashError::Refused(_) | TrashError::Cancelled(_))) => {
-                                last = Err(e);
-                                break;
-                            }
-                            Err(e) => last = Err(e),
-                        }
-                    }
-                    last
-                }
-            };
-            // Dernière preuve avant tout nettoyage playlist/
-            // historique : le fichier doit être prouvé absent
-            // à cet instant. Encore présent (ou présence
-            // indéterminable) = échec ci-dessous, reprise de
-            // lecture, listes intactes — et surtout pas de
-            // nouvelle tentative de suppression, un fichier
-            // réapparu peut être un autre fichier.
-            let outcome = outcome.and_then(|()| {
-                pandia_neuf::trash::confirm_gone_lang(
-                    pandia_neuf::trash::probe_existence(
-                        std::path::Path::new(&candidate.path),
-                    ),
-                    lang_en,
-                )
-            });
-            if let Err(e) = outcome {
-                // Reprise : même playlist, même place, même
-                // position, même pause. La raison de l'échec
-                // est la notice du FileLoaded de reprise.
-                let index = pandia_neuf::trash::recovery_index(
-                    &playlist_paths, &candidate.path);
-                let (paths, play_index) = match index {
-                    Some(i) => (playlist_paths.clone(), i),
-                    None => (vec![candidate.path.clone()], 0),
-                };
-                if player.borrow().is_none() {
-                    app.set_notice(e.message().to_string().into());
-                    return;
-                }
-                *pending_resume.borrow_mut() = if position > 1.0 {
-                    pandia_neuf::resume::PendingResume::arm(
-                        &candidate.path, position, Instant::now())
-                } else { None };
-                *pending_notice.borrow_mut() =
-                    Some(format!("{} {}", e.message(), video_notice(
-                        "Lecture reprise.", "Playback resumed.",
-                        lang_en)));
-                // En-têtes retrouvés dans le modèle : la
-                // reprise d'une chaîne ne perd pas les siens.
-                let entries = entries_for_paths(&playlist.borrow(), &paths);
-                if let Err(recovery) = rebuild_mpv_playlist(
-                    &player, &entries, Some(play_index), was_paused,
-                ) {
-                    *pending_resume.borrow_mut() = None;
-                    *pending_notice.borrow_mut() = None;
-                    app.set_notice(if lang_en {
-                        format!("{} Could not resume: {}",
-                            e.message(),
-                            playlist_reason_lang(&recovery, true))
-                    } else {
-                        format!("{} Reprise impossible : {recovery}",
-                            e.message())
-                    }.into());
-                }
-                return;
-            }
-            // Succès vérifié : le fichier est prouvé absent du
-            // disque. Nettoyage complet puis élément suivant
-            // lisible (absents grisés sautés, existence
-            // revérifiée) ou état vide propre.
-            let mut plan = plan;
-            if let Some(start) = plan.next_index {
-                let playable = (start..plan.remaining.len())
-                    .find(|&i| {
-                        !pandia_neuf::launch::is_unplayable_local(
-                            &plan.remaining[i],
-                            |p| std::path::Path::new(p).is_file())
-                    });
-                plan.next_index = playable;
-                plan.next_path =
-                    playable.map(|i| plan.remaining[i].clone());
-            }
-            *pending_resume.borrow_mut() = None;
-            *pending_drop_subtitles.borrow_mut() = (Vec::new(), None);
-            let remaining_entries =
-                entries_for_paths(&playlist.borrow(), &plan.remaining);
-            let rebuild = rebuild_mpv_playlist(
-                &player, &remaining_entries, plan.next_index, was_paused);
-            {
-                let key = pandia_neuf::launch::dedup_key(&candidate.path);
-                let mut pl = playlist.borrow_mut();
-                pl.remove_matching(|it| {
-                    pandia_neuf::launch::dedup_key(&it.path.to_string_lossy()) == key
-                });
-                match plan.next_index {
-                    Some(i) => { pl.set_current(i); }
-                    None => pl.clear_current(),
-                }
-            }
-            let hist_snapshot = {
-                let mut h = history.borrow_mut();
-                h.remove_path(&candidate.path);
-                h.clone()
-            };
-            let hist_ok = hist_snapshot.save_to(&History::file());
-            let tracks_snapshot = {
-                let mut store = track_store.borrow_mut();
-                store.remove(&candidate.path);
-                store.clone()
-            };
-            let tracks_ok = tracks_snapshot.save_to(&TrackChoices::file());
-            *chapters.borrow_mut() = Chapters::new([]);
-            app.set_chapter_fractions(
-                slint::ModelRc::new(slint::VecModel::from(Vec::<f32>::new())));
-            match &plan.next_path {
-                Some(next) => {
-                    *current_path.borrow_mut() = next.clone();
-                    let title = playlist.borrow().current_item()
-                        .map(|it| it.title.clone())
-                        .unwrap_or_else(|| pandia_neuf::launch::queue_title(next));
-                    let audio = is_audio(std::path::Path::new(next));
-                    {
-                        let mut s = state.borrow_mut();
-                        s.open_media(title, audio);
-                        s.paused = was_paused;
-                    }
-                    app.set_has_media(true);
-                    // Élément suivant après corbeille : la
-                    // présentation suit son type (MP3 carré,
-                    // film retour fenêtre film).
-                    let ctx = window_context(&app);
-                    let transition = music_trash.borrow_mut()
-                        .on_media(audio, true, &ctx);
-                    apply_music_transition(
-                        &app, &music_trash, transition,
-                        always_on_top_trash.get(), &aspect_lock_trash);
-                    app.set_audio_only(
-                        audio || music_trash.borrow().is_active());
-                }
-                None => {
-                    current_path.borrow_mut().clear();
-                    {
-                        let mut s = state.borrow_mut();
-                        s.close_media();
-                        s.title.clear();
-                    }
-                    app.set_has_media(false);
-                    app.set_audio_only(false);
-                        close_all_panels(&app);
-                    let transition = music_trash.borrow_mut().on_close();
-                    apply_music_transition(
-                        &app, &music_trash, transition,
-                        always_on_top_trash.get(), &aspect_lock_trash);
-                }
-            }
-            refresh();
-            let mut notice = match (rebuild, lang_en) {
-                (Ok(()), true) =>
-                    format!("“{}” moved to trash", candidate.file_name),
-                (Ok(()), false) =>
-                    format!("« {} » mis à la corbeille", candidate.file_name),
-                (Err(e), true) => format!(
-                    "“{}” moved to trash, but {}",
-                    candidate.file_name,
-                    playlist_reason_lang(&e, true)),
-                (Err(e), false) => format!(
-                    "« {} » mis à la corbeille, mais {e}", candidate.file_name),
-            };
-            if plan.next_path.is_some() {
-                notice.push_str(video_notice(
-                    " · élément suivant", " · next item", lang_en));
-            }
-            if hist_ok.is_err() || tracks_ok.is_err() {
-                eprintln!("[pandia-neuf] corbeille : nettoyage non sauvegardé {hist_ok:?} / {tracks_ok:?}");
-                notice.push_str(video_notice(
-                    " · nettoyage de l'historique non sauvegardé",
-                    " · history cleanup not saved", lang_en));
-            }
-            app.set_notice(notice.into());
-        });
-    }
-
     // Dispatch des actions de ligne (menu contextuel
     // playlist/historique) : aucune implémentation nouvelle,
     // chaque action repart vers le callback sidebar déjà
@@ -17260,8 +17005,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 // pause. Sans cible, la touche est consommée
                 // sans rien inventer ; F10 seul garde la
                 // menu unique ci-dessous.
-                let modal_open = app.get_delete_open()
-                    || app.get_text_edit_open()
+                let modal_open = app.get_text_edit_open()
                     || app.get_url_open();
                 let (playlist_selected, playlist_current) = {
                     let playlist = playlist_sel.borrow();
@@ -17423,7 +17167,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 && app.get_history_mode()
                 && !menu_was_open && !ctrl && !alt && !shift
                 && !app.get_url_open()
-                && !app.get_delete_open()
                 && !app.get_text_edit_open()
             {
                 // Page = page visible réelle de la
@@ -18393,7 +18136,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::media_keys::decision(
                         button.media_key(), has_media, modal_blocking,
@@ -18414,7 +18156,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::smtc::button_dispatch(
                         button, paused, has_media, modal_blocking,
@@ -18429,7 +18170,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         return;
                     };
                     let modal_blocking = app.get_text_edit_open()
-                        || app.get_delete_open()
                         || app.get_url_open();
                     if let Some(id) = pandia_neuf::media_keys::decision(
                         key, has_media, modal_blocking,
@@ -18922,7 +18662,6 @@ mod tests {
             "notice.starts_with(\"Update check skipped\")",
             "fn open_in_explorer(path: &std::path::Path, reveal: bool, lang_en: bool)",
             "fn spawn_new_window(arg: &str, lang_en: bool)",
-            "\"Deletion cancelled\"",
             "\"Go to {}\"",
             "\"Audio output: {label}\"",
             "\"Recents cleared\"",
@@ -20246,6 +19985,66 @@ mod tests {
     }
 
     #[test]
+    fn modale_corbeille_fichier_purgee_nami() {
+        // Règle n°1 : aucune modale corbeille du fichier
+        // en cours chez Nami ; elle était devenue
+        // inatteignable (rien ne l'ouvrait). Purgée en
+        // profondeur, corbeille capture écran gardée.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        let ui = include_str!("../ui/app.slint");
+        let trash = include_str!("trash.rs");
+        for absent in [
+            concat!("delete-", "open"),
+            concat!("delete-", "confirmed"),
+            concat!("on_delete_", "confirmed"),
+            concat!("pending_", "delete"),
+        ] {
+            assert!(!prod.contains(absent) && !ui.contains(absent),
+                    "modale corbeille revenue : {absent}");
+        }
+        for absent in [
+            concat!("Delete", "Confirm"),
+            concat!("confirmation_", "message"),
+            concat!("plan_after_", "delete"),
+            concat!("RETRY_DELAYS_", "AFTER_STOP"),
+        ] {
+            assert!(!trash.contains(absent),
+                    "moteur modale revenu : {absent}");
+        }
+        assert!(prod.contains("move_to_trash_verified_lang"),
+                "corbeille capture écran perdue");
+    }
+
+    #[test]
+    fn ytdlp_bouton_nami_cable_verifie() {
+        // Façon Nami : bouton page Vidéo en ligne,
+        // téléchargement officiel vérifié en
+        // arrière-plan, moteur pointé sur notre copie.
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {").next().unwrap_or("");
+        for requis in [
+            "YTDLP_INSTALL_ID",
+            "install_or_update(",
+            "script_opts_value(",
+            "ytdlp_timer",
+        ] {
+            assert!(prod.contains(requis),
+                    "branchement yt-dlp absent : {requis}");
+        }
+        let ytdlp = include_str!("ytdlp.rs");
+        for requis in [
+            "releases/latest/download/yt-dlp.exe",
+            "SHA2-256SUMS",
+            "expected_hash",
+            "redirect_allowed",
+        ] {
+            assert!(ytdlp.contains(requis),
+                    "garde téléchargement absente : {requis}");
+        }
+    }
+
+    #[test]
     fn verification_mise_a_jour_demarrage_cablee() {
         // Garde source : le réglage démarrage n'est plus
         // mort, le dossier surveillé est lu au démarrage
@@ -20594,6 +20393,38 @@ mod tests {
     }
 
     #[test]
+    fn peripherique_sortie_audio_nami_cable() {
+        // Garde source : ligne périphérique de sortie
+        // sous le volume dans l'onglet Audio rapide,
+        // cycle au clic vers le moteur vérifié, liste
+        // suivie par les événements libmpv, indices
+        // égaliseur décalés (préréglage 3, bandes 4+b).
+        let main = include_str!("main.rs").replace("\r\n", "\n");
+        let prod = main.split("\nmod tests {")
+            .next().unwrap_or("");
+        let ui = include_str!("../ui/app.slint")
+            .replace("\r\n", "\n");
+        for requis in [
+            "audio_devices::display_label(",
+            "audio_devices::next_device(",
+            "apply_audio_device(",
+            "PlayerEvent::AudioDeviceChanged(current)",
+            "PlayerEvent::AudioDeviceListChanged(list)",
+            "Périphérique de sortie : {label}",
+            "Output device: {label}",
+            "if tab == 2 && idx == 3 {",
+            "(4..=13).contains(&idx)",
+        ] {
+            assert!(prod.contains(requis),
+                    "périphérique audio absent : {requis}");
+        }
+        assert!(ui.contains("root.panel-set(4 + b,"),
+                "bandes égaliseur non décalées");
+        assert!(!ui.contains("root.panel-set(3 + b,"),
+                "ancien indice de bande restant");
+    }
+
+    #[test]
     fn mode_musique_manuel_nami() {
         // Garde source : entrée menu unique et
         // Ctrl+Alt+M dispatchent vers la même bascule
@@ -20621,7 +20452,7 @@ mod tests {
     fn curseurs_panneau_rapide_cables() {
         // Garde source : les familles de curseurs
         // (vidéo 5..9, délai audio 0, égaliseur vertical
-        // bloc ligne 3 et rappels de bande 3..12,
+        // bloc ligne 4 et rappels de bande 4..13,
         // taille/délai/positions sous-titres 0/1/2/4)
         // passent par la même pose bornée, le glisser ne
         // sauvegarde ni ne republie qu'au final, Échap
@@ -20664,9 +20495,9 @@ mod tests {
             "eq-gains: [float],",
             "if item.kind == 8: Rectangle {",
             "for gain[b] in item.eq-gains:",
-            "root.panel-set(3 + b,",
-            "root.panel-step(3 + b,",
-            "root.commit-slider-edit(\n                                                3 + b, self.text)",
+            "root.panel-set(4 + b,",
+            "root.panel-step(4 + b,",
+            "root.commit-slider-edit(\n                                                4 + b, self.text)",
             "accessible-value-minimum: -12;",
             "Key.PageUp",
             "eq-block: root.settings-panel == 2",

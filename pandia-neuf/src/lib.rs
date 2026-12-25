@@ -51,6 +51,7 @@ pub mod update_network;
 pub mod update_trigger;
 pub mod version;
 pub mod window_chrome;
+pub mod ytdlp;
 
 pub fn fmt_time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds < 0.0 {

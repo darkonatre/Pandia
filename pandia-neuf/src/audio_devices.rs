@@ -621,3 +621,113 @@ mod tests {
         );
     }
 }
+
+/// Libellé affiché façon Nami : « Auto (périphérique
+/// par défaut) » pour le choix automatique, description
+/// du périphérique sinon, identifiant si inconnu de la
+/// liste (jamais un nom inventé).
+pub fn display_label(
+    current: Option<&str>,
+    devices: &[AudioDevice],
+    lang_en: bool,
+) -> String {
+    match selection_for_current(current, devices) {
+        AudioDeviceSelection::Default => {
+            if lang_en {
+                "Auto (default device)".to_string()
+            } else {
+                "Auto (périphérique par défaut)".to_string()
+            }
+        }
+        AudioDeviceSelection::Device(index) => {
+            devices[index].label().to_string()
+        }
+        AudioDeviceSelection::Unknown => {
+            current.unwrap_or(AUTO_DEVICE).trim().to_string()
+        }
+    }
+}
+
+/// Choix suivant au clic sur la ligne des réglages
+/// rapides : Auto, puis chaque périphérique dans
+/// l'ordre libmpv, puis retour à Auto. Courant inconnu
+/// (débranché) : retour à Auto, jamais un saut aveugle.
+/// Rend (identifiant, libellé).
+pub fn next_device(
+    current: Option<&str>,
+    devices: &[AudioDevice],
+    lang_en: bool,
+) -> (String, String) {
+    let next = match selection_for_current(current, devices) {
+        AudioDeviceSelection::Default => devices.first(),
+        AudioDeviceSelection::Device(index) => devices.get(index + 1),
+        AudioDeviceSelection::Unknown => None,
+    };
+    match next {
+        Some(device) => {
+            (device.name.clone(), device.label().to_string())
+        }
+        None => (
+            AUTO_DEVICE.to_string(),
+            display_label(Some(AUTO_DEVICE), devices, lang_en),
+        ),
+    }
+}
+
+/// État d'interface partagé : liste et courant relus par
+/// les événements libmpv, consommés par la ligne des
+/// réglages rapides. `dirty` = republication due.
+#[derive(Default)]
+pub struct AudioDeviceUiState {
+    pub current: Option<String>,
+    pub devices: Vec<AudioDevice>,
+    pub dirty: bool,
+}
+
+#[cfg(test)]
+mod tests_nami {
+    use super::*;
+
+    fn devices() -> Vec<AudioDevice> {
+        vec![
+            AudioDevice {
+                name: "wasapi/{a}".into(),
+                description: "Casque".into(),
+            },
+            AudioDevice {
+                name: "wasapi/{b}".into(),
+                description: String::new(),
+            },
+        ]
+    }
+
+    #[test]
+    fn libelle_auto_et_peripheriques() {
+        let d = devices();
+        assert_eq!(display_label(Some("auto"), &d, false),
+                   "Auto (périphérique par défaut)");
+        assert_eq!(display_label(None, &d, true),
+                   "Auto (default device)");
+        assert_eq!(display_label(Some("wasapi/{a}"), &d, false),
+                   "Casque");
+        assert_eq!(display_label(Some("wasapi/{b}"), &d, false),
+                   "wasapi/{b}");
+        assert_eq!(display_label(Some("wasapi/{z}"), &d, false),
+                   "wasapi/{z}");
+    }
+
+    #[test]
+    fn clic_cycle_auto_peripheriques_auto() {
+        let d = devices();
+        assert_eq!(next_device(Some("auto"), &d, false).0,
+                   "wasapi/{a}");
+        assert_eq!(next_device(Some("wasapi/{a}"), &d, false).0,
+                   "wasapi/{b}");
+        assert_eq!(next_device(Some("wasapi/{b}"), &d, false).0,
+                   "auto");
+        // Débranché ou liste vide : retour sûr à Auto.
+        assert_eq!(next_device(Some("wasapi/{z}"), &d, false).0,
+                   "auto");
+        assert_eq!(next_device(Some("auto"), &[], false).0, "auto");
+    }
+}
